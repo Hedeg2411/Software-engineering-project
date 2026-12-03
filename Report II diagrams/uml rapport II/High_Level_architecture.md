@@ -35,7 +35,7 @@ skinparam cloud {
 
 ' --- Arkitektur Lag ---
 
-package "Presentation Layer" {
+package "View Layer" {
     component "**User Interface**\n(Inbox, Composer, Calendar, Settings)" as UI
 }
 
@@ -59,7 +59,7 @@ package "Infrastructure & External" {
 
 UI <-down-> Ctrl : "\n  User Inputs  \n  & UI Updates  \n"
 
-Ctrl -down-> Core : "\n  Distributes Commands  \n"
+Ctrl <-down-> Core : "\n  Distributes Commands  \n  & Returns Results (signals)  \n"
 
 Core <-down-> DB : "\n  Read / Write  \n  Cache & Files  \n"
 
