@@ -187,3 +187,20 @@ def test_imap_helpers():
     assert xoauth2_string("u@x.dk", "t") == b"user=u@x.dk\x01auth=Bearer t\x01\x01"
     assert quote_mailbox("[Gmail]/Sent Mail") == '"[Gmail]/Sent Mail"'
     assert quote_mailbox('a"b') == '"a\\"b"'
+
+
+def test_microsoft_client_file_with_bom_and_errors(tmp_path):
+    from malemail.models.auth_session_manager import MicrosoftProvider
+    from malemail.models.errors import ConfigError
+
+    path = tmp_path / "microsoft_client.json"
+    path.write_bytes(b'\xef\xbb\xbf{ "client_id": "abc-123" }')  # BOM from PowerShell 5.1
+    assert MicrosoftProvider(path)._client_id() == "abc-123"
+    for content, text in ((b"not json", "could not be read"), (b"{}", "no \"client_id\"")):
+        path.write_bytes(content)
+        with pytest.raises(ConfigError) as info:
+            MicrosoftProvider(path)._client_id()
+        assert text in info.value.user_message
+    with pytest.raises(ConfigError) as info:
+        MicrosoftProvider(tmp_path / "missing.json")._client_id()
+    assert "missing" in info.value.user_message

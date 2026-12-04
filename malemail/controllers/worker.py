@@ -34,7 +34,9 @@ class Worker(QThread):
         try:
             result = self._fn(*self._args, **self._kwargs)
         except Exception as exc:  # reported to the controller, never crashes the app
-            if not isinstance(exc, MaleMailError):
+            if isinstance(exc, MaleMailError):
+                log.warning("%s: %s (%s)", type(exc).__name__, exc.user_message, exc.detail)
+            else:
                 log.exception("background task failed")
             self.done.emit(self.task_id, False, exc)
             return

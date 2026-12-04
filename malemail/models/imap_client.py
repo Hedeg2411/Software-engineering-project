@@ -25,6 +25,13 @@ FALLBACK_NAMES = {
 }
 
 
+IMAP_DISABLED_MESSAGE = (
+    "The login worked, but the mail server does not allow IMAP/SMTP access for this mailbox yet. "
+    "Turn on 'Let devices and apps use IMAP' in Outlook.com settings (Mail > Forwarding and IMAP). "
+    "It can take a while before the change is active."
+)
+
+
 def xoauth2_string(user: str, access_token: str) -> bytes:
     return f"user={user}\x01auth=Bearer {access_token}\x01\x01".encode("ascii")
 
@@ -56,6 +63,9 @@ class ImapSession:
             self.conn.authenticate("XOAUTH2", lambda _: xoauth2_string(self._user, self._token))
         except imaplib.IMAP4.error as exc:
             self._safe_logout()
+            if "not connected" in str(exc).lower():
+                # Outlook: the token is valid, but IMAP access is not (yet) enabled for the mailbox
+                raise MaleMailError(IMAP_DISABLED_MESSAGE, str(exc)) from exc
             raise AuthExpiredError("The mail server rejected the login. Please log in again.", str(exc)) from exc
         return self
 

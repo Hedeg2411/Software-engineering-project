@@ -134,14 +134,24 @@ class MicrosoftProvider:
 
     def _client_id(self) -> str:
         path = self._client_file or (config.config_dir() / "microsoft_client.json")
-        try:
-            client_id = json.loads(path.read_text(encoding="utf-8")).get("client_id", "")
-        except (OSError, ValueError):
-            client_id = ""
-        if not client_id:
+        if not path.exists():
             raise ConfigError(
                 "Outlook login is not set up yet: microsoft_client.json is missing. See the README.",
                 f"missing {path}",
+            )
+        try:
+            # utf-8-sig: Windows PowerShell 5.1 writes a BOM with "Set-Content -Encoding utf8"
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            client_id = str(data.get("client_id", "")).strip() if isinstance(data, dict) else ""
+        except (OSError, ValueError) as exc:
+            raise ConfigError(
+                'microsoft_client.json could not be read. It must contain { "client_id": "..." }.',
+                f"invalid {path}: {exc}",
+            ) from exc
+        if not client_id:
+            raise ConfigError(
+                'microsoft_client.json has no "client_id". See the README.',
+                f"empty client_id in {path}",
             )
         return client_id
 

@@ -22,7 +22,7 @@ from malemail import config
 from malemail.models.auth_session_manager import AuthSessionManager
 from malemail.models.entities import DRAFTS, SENT, Account, Attachment, Email, OutgoingEmail
 from malemail.models.errors import AttachmentTooLargeError, AuthExpiredError, MaleMailError, NetworkError
-from malemail.models.imap_client import xoauth2_string
+from malemail.models.imap_client import IMAP_DISABLED_MESSAGE, xoauth2_string
 from malemail.models.local_storage import LocalStorage
 from malemail.models.mime_parser import html_to_text
 
@@ -101,7 +101,7 @@ class OutboundMimeService:
         try:
             smtp = self._smtp_factory(servers.smtp_host, servers.smtp_port)
         except (OSError, socket.timeout) as exc:
-            raise NetworkError("No connection to the mail server. Mailen blev ikke sendt.", str(exc)) from exc
+            raise NetworkError("No connection to the mail server. The email was not sent.", str(exc)) from exc
         try:
             smtp.ehlo()
             if not smtp.has_extn("starttls"):
@@ -110,6 +110,8 @@ class OutboundMimeService:
             smtp.ehlo()
             auth = base64.b64encode(xoauth2_string(account.email, token)).decode("ascii")
             code, response = smtp.docmd("AUTH", f"XOAUTH2 {auth}")
+            if code != 235 and b"disabled" in (response or b"").lower():
+                raise MaleMailError(IMAP_DISABLED_MESSAGE, f"{code} {response!r}")
             if code != 235:
                 raise AuthExpiredError("The mail server rejected the login. Please log in again.", f"{code} {response!r}")
             smtp.send_message(msg, from_addr=account.email, to_addrs=recipients)

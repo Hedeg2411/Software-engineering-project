@@ -7,6 +7,7 @@ class MaleMailError(Exception):
     def __init__(self, user_message: str, detail: str = ""):
         super().__init__(detail or user_message)
         self.user_message = user_message
+        self.detail = detail
 
 
 class ConfigError(MaleMailError):

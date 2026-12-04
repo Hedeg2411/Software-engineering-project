@@ -18,7 +18,7 @@ def _setup_logging() -> None:
     root.setLevel(logging.INFO)
     root.addHandler(handler)
     # never log access tokens or message bodies from third-party libraries
-    for noisy in ("urllib3", "msal", "google", "requests_oauthlib"):
+    for noisy in ("urllib3", "msal", "google", "google_auth_oauthlib", "googleapiclient", "requests_oauthlib", "oauthlib"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
