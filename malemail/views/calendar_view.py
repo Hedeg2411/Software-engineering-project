@@ -7,7 +7,9 @@ from datetime import date, datetime, time, timedelta
 from typing import Optional
 
 from PySide6.QtCore import QDate, QSize, Qt, QTime, Signal
+from PySide6.QtGui import QFont, QPalette, QTextCharFormat
 from PySide6.QtWidgets import (
+    QCalendarWidget,
     QCheckBox,
     QDateEdit,
     QDialog,
@@ -22,8 +24,10 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QScrollArea,
+    QTableView,
     QTextEdit,
     QTimeEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -31,7 +35,7 @@ from PySide6.QtWidgets import (
 from malemail.controllers.calendar_controller import month_grid_range
 from malemail.models.entities import CalendarEvent
 from malemail.views import icons
-from malemail.views.theme import Palette
+from malemail.views.theme import Palette, qcolor
 from malemail.views.widgets import RecipientField, repolish
 
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -72,10 +76,46 @@ def time_label(ev: CalendarEvent) -> str:
     return text
 
 
+def style_date_picker(cal: QCalendarWidget, p: Palette) -> None:
+    """Readable, themed date-picker popup: no red weekends, faint header, chevron icons."""
+    cal.setGridVisible(False)
+    cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
+    cal.setHorizontalHeaderFormat(QCalendarWidget.HorizontalHeaderFormat.ShortDayNames)
+    cal.setFirstDayOfWeek(Qt.DayOfWeek.Monday)
+    cal.setMinimumSize(300, 250)
+    header = QTextCharFormat()
+    header.setForeground(qcolor(p.muted))
+    header.setBackground(qcolor(p.bg_top))
+    header.setFontWeight(QFont.Weight.DemiBold)
+    cal.setHeaderTextFormat(header)
+    day_format = QTextCharFormat()
+    day_format.setForeground(qcolor(p.text))
+    for weekday in Qt.DayOfWeek:
+        if weekday.value:  # every real weekday the same colour (no red weekends)
+            cal.setWeekdayTextFormat(weekday, day_format)
+    view = cal.findChild(QTableView)
+    if view is not None:  # selected day: filled accent, also when the popup is not focused
+        pal = view.palette()
+        for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+            pal.setColor(group, QPalette.ColorRole.Highlight, qcolor(p.accent))
+            pal.setColor(group, QPalette.ColorRole.HighlightedText, qcolor(p.accent_text))
+        view.setPalette(pal)
+    today = QTextCharFormat()
+    today.setForeground(qcolor(p.accent_hover))
+    today.setFontWeight(QFont.Weight.Bold)
+    today.setFontUnderline(True)
+    cal.setDateTextFormat(QDate.currentDate(), today)
+    for name, icon_name in (("qt_calendar_prevmonth", "chevron_left"), ("qt_calendar_nextmonth", "chevron_right")):
+        button = cal.findChild(QToolButton, name)
+        if button is not None:
+            button.setIcon(icons.icon(icon_name, p.text, 18))
+            button.setIconSize(QSize(18, 18))
+
+
 class EventDialog(QDialog):
     """'+ Add Event': title, date/time, location, notes and optional invitees (FR-12)."""
 
-    def __init__(self, day: date, can_invite: bool, parent=None):
+    def __init__(self, day: date, can_invite: bool, palette: Optional[Palette] = None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Add Event")
         self.setMinimumWidth(440)
@@ -86,7 +126,9 @@ class EventDialog(QDialog):
         form.addRow("Title", self.title)
         self.date = QDateEdit(QDate(day.year, day.month, day.day))
         self.date.setCalendarPopup(True)
-        self.date.setDisplayFormat("dd MMM yyyy")
+        self.date.setDisplayFormat("ddd d MMM yyyy")
+        if palette is not None:
+            style_date_picker(self.date.calendarWidget(), palette)
         form.addRow("Date", self.date)
         self.all_day = QCheckBox("All day")
         form.addRow("", self.all_day)
@@ -95,6 +137,9 @@ class EventDialog(QDialog):
         self.end = QTimeEdit(QTime(10, 0))
         for edit in (self.start, self.end):
             edit.setDisplayFormat("HH:mm")
+            edit.setButtonSymbols(QTimeEdit.ButtonSymbols.NoButtons)  # type or use arrow keys / scroll wheel
+            edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            edit.setMinimumWidth(90)
         times.addWidget(self.start)
         times.addWidget(QLabel("to"))
         times.addWidget(self.end)
@@ -173,6 +218,7 @@ class DayCell(QFrame):
         row = QHBoxLayout()
         self.number = QLabel()
         self.number.setObjectName("DayNumber")
+        self.number.setAlignment(Qt.AlignmentFlag.AlignCenter)
         row.addWidget(self.number)
         row.addStretch()
         layout.addLayout(row)
@@ -429,7 +475,7 @@ class CalendarView(QWidget):
         menu.exec(card.mapToGlobal(pos))
 
     def _open_add_dialog(self, day: date) -> None:
-        dialog = EventDialog(day, self._can_invite, self)
+        dialog = EventDialog(day, self._can_invite, self._palette, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             event = dialog.build_event()
             self._selected = event.start.date()

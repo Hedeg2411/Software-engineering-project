@@ -91,6 +91,9 @@ def qcolor(value: str) -> QColor:
 
 
 def stylesheet(p: Palette) -> str:
+    from malemail.views.icons import icon_file
+
+    chevron = icon_file("chevron_down", p.muted, 14)
     return f"""
 * {{
     font-family: "Segoe UI", "Roboto", sans-serif;
@@ -192,11 +195,11 @@ QPushButton:disabled {{ color: {p.faint}; border-color: {p.border}; }}
 #CalendarGrid {{ background: {p.card}; border: 1px solid {p.border}; border-radius: 12px; }}
 #DayCell {{ background: transparent; border-right: 1px solid {p.border}; border-bottom: 1px solid {p.border}; }}
 #DayCell:hover {{ background: {p.card}; }}
-#DayCell[selected="true"] {{ background: {p.card_selected}; }}
-#DayNumber {{ font-size: 13px; }}
-#DayNumber[today="true"] {{ background: {p.accent}; color: {p.accent_text}; border-radius: 10px; padding: 0 6px; font-weight: 700; }}
+#DayCell[selected="true"] {{ background: {p.card_hover}; border: 1px solid {p.accent_hover}; border-radius: 8px; }}
+#DayNumber {{ font-size: 13px; min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px; border-radius: 13px; padding: 0; }}
+#DayNumber[today="true"] {{ background: {p.accent}; color: {p.accent_text}; font-weight: 700; border: 2px solid {p.accent_hover}; }}
 #DayNumber[outside="true"] {{ color: {p.faint}; }}
-#EventPill {{ background: {p.accent}; color: {p.accent_text}; border-radius: 4px; padding: 0 4px; font-size: 11px; }}
+#EventPill {{ background: {p.accent}; color: {p.accent_text}; border-radius: 6px; padding: 1px 6px; font-size: 11px; }}
 #WeekdayLabel {{ color: {p.muted}; font-size: 14px; }}
 
 /* Toast */
@@ -212,4 +215,32 @@ QMenu {{ background: {p.bg_top}; border: 1px solid {p.border_strong}; padding: 4
 QMenu::item {{ padding: 6px 18px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {p.card_hover}; }}
 QMessageBox {{ background: {p.bg_top}; }}
+
+/* Date / time inputs and the date-picker popup (Add Event) */
+QDateEdit::drop-down, QComboBox::drop-down {{
+    subcontrol-origin: padding; subcontrol-position: center right; width: 28px; border: none; background: transparent;
+}}
+QDateEdit::down-arrow, QComboBox::down-arrow {{ image: url("{chevron}"); width: 14px; height: 14px; }}
+QCalendarWidget {{ background: {p.bg_top}; border: 1px solid {p.border_strong}; border-radius: 10px; }}
+QCalendarWidget QWidget {{ alternate-background-color: {p.bg_top}; }}
+QCalendarWidget QWidget#qt_calendar_navigationbar {{
+    background: {p.bg_top}; border-bottom: 1px solid {p.border}; padding: 4px;
+}}
+QCalendarWidget QToolButton {{
+    background: transparent; border: none; border-radius: 6px; padding: 4px 8px;
+    color: {p.text}; font-size: 14px; font-weight: 600;
+}}
+QCalendarWidget QToolButton:hover {{ background: {p.card_hover}; }}
+QCalendarWidget QToolButton::menu-indicator {{ image: none; width: 0; }}
+QCalendarWidget QSpinBox {{
+    background: {p.input_bg}; border: 1px solid {p.border}; border-radius: 6px; padding: 2px 4px; color: {p.text};
+}}
+QCalendarWidget QAbstractItemView {{
+    background: {p.bg_top}; color: {p.text}; outline: none; border: none;
+    selection-background-color: {p.accent}; selection-color: {p.accent_text};
+}}
+QCalendarWidget QAbstractItemView:disabled {{ color: {p.faint}; }}
+QCalendarWidget QAbstractItemView::item {{ border-radius: 6px; }}
+QCalendarWidget QAbstractItemView::item:hover {{ background: {p.card_hover}; }}
+QCalendarWidget QAbstractItemView::item:selected {{ background: {p.accent}; color: {p.accent_text}; font-weight: 700; }}
 """

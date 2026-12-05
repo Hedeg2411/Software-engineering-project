@@ -103,3 +103,24 @@ def test_settings_persist(qtbot, window, storage, token_store):
     assert storage.get_setting("signature") == "Best regards"
     window.compose_new()
     assert "Best regards" in window.composer.editor.toPlainText()
+
+
+def test_delete_draft_from_drafts_folder_and_composer(qtbot, window, storage, token_store, monkeypatch):
+    account = log_in(qtbot, window, storage, token_store)
+    for subject in ("Draft one", "Draft two"):
+        window.compose_new()
+        window.composer.subject.setText(subject)
+        window.navigate("drafts")
+        qtbot.waitUntil(lambda s=subject: s in [r.subject for r in storage.list_emails(account.id, "drafts")], timeout=5000)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    draft = storage.get_email(storage.list_emails(account.id, "drafts")[0].id)
+    window._confirm_delete(draft)  # toolbar Delete in the Drafts folder
+    qtbot.waitUntil(lambda: len(storage.list_emails(account.id, "drafts")) == 1, timeout=5000)
+
+    remaining = storage.get_email(storage.list_emails(account.id, "drafts")[0].id)
+    window._open_draft(remaining)
+    assert window.composer._discard.toolTip() == "Delete draft"
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Discard)
+    window.composer.discard_requested.emit(window.composer.draft)  # trash icon in the composer
+    qtbot.waitUntil(lambda: storage.list_emails(account.id, "drafts") == [], timeout=5000)
+    assert window._content.currentWidget() is window.mail_view

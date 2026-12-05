@@ -20,7 +20,7 @@ from malemail import APP_NAME, config
 from malemail.controllers.auth_controller import AUTHENTICATING, LOGGED_IN, NO_SESSION, AuthController
 from malemail.controllers.calendar_controller import CalendarController
 from malemail.controllers.mail_controller import MailController
-from malemail.models.entities import TRASH, Account, Attachment, Email, OutgoingEmail
+from malemail.models.entities import DRAFTS, TRASH, Account, Attachment, Email, OutgoingEmail
 from malemail.models.local_storage import LocalStorage
 from malemail.views.account_view import AccountView
 from malemail.views.calendar_view import CalendarView
@@ -425,11 +425,13 @@ class MainWindow(QMainWindow):
             self._show_mail(self._mail_page)
 
     def _discard(self, composer: ComposerView, draft: Optional[Email]) -> None:
-        if composer.has_content():
+        if draft is not None or composer.has_content():
             answer = QMessageBox.question(
                 self,
-                "Discard message",
-                "Discard this message? It will not be saved as a draft.",
+                "Delete draft" if draft is not None else "Discard message",
+                "Delete this draft? It cannot be recovered."
+                if draft is not None
+                else "Discard this message? It will not be saved as a draft.",
                 QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
             )
@@ -475,6 +477,9 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ delete
     def _confirm_delete(self, email: Email) -> None:
         """Delete asks every time: move to Trash or delete permanently (FR-12)."""
+        if email.folder == DRAFTS:
+            self._confirm_delete_draft(email)
+            return
         box = QMessageBox(self)
         box.setWindowTitle("Delete email")
         box.setIcon(QMessageBox.Icon.Question)
@@ -499,6 +504,22 @@ class MainWindow(QMainWindow):
                 QMessageBox.StandardButton.Cancel,
             ) == QMessageBox.StandardButton.Yes:
                 self._mail.delete(email, permanent=True)
+
+    def _confirm_delete_draft(self, email: Email) -> None:
+        """A draft is deleted for good (locally and on the server); it is not moved to Trash."""
+        subject = email.subject or "(no subject)"
+        answer = QMessageBox.question(
+            self,
+            "Delete draft",
+            f"Delete the draft “{subject}”? It cannot be recovered.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if self.composer.draft is not None and self.composer.draft.id == email.id:
+            self.composer.reset()  # the draft was open in the composer
+        self._mail.delete(email, permanent=True)
 
     # ------------------------------------------------------- attachments
     def _open_attachment(self, att: Attachment) -> None:

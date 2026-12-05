@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     log = logging.getLogger("malemail")
     log.info("%s %s starting", APP_NAME, __version__)
 
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QLocale, Qt
     from PySide6.QtGui import QIcon
     from PySide6.QtWebEngineCore import QWebEngineProfile  # noqa: F401  (must load before QApplication)
     from PySide6.QtWidgets import QApplication
@@ -46,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     from malemail.views.widgets import ThemeManager
 
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+    # English UI (mockups) with Danish conventions: Monday first, 24-hour clock
+    QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.Denmark))
     app = QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)

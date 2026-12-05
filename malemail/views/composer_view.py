@@ -244,6 +244,7 @@ class ComposerView(QWidget):
         self._quote_label.hide()
         self._refresh_attachments()
         self._title.setText("New Message")
+        self._discard.setToolTip("Discard")
 
     def _set_body(self, top_html: str) -> None:
         self.editor.setHtml(top_html)
@@ -318,6 +319,7 @@ class ComposerView(QWidget):
         self._references = email.references
         self._refresh_attachments()
         self._title.setText("Edit Draft")
+        self._discard.setToolTip("Delete draft")
 
     # ------------------------------------------------------------- state
     def has_content(self) -> bool:
