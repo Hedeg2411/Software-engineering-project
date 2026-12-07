@@ -54,6 +54,9 @@ class CalendarController(BaseController):
         account = self._active
 
         def work() -> CalendarEvent:
+            if account is not None and account.provider in ("google", "microsoft"):
+                # Goes straight into the account's Google/Outlook calendar; the provider invites.
+                return self._service.add_remote_event(account, event, invitees)
             event.account_id = account.id if account else None
             saved = self._service.add_event(event)
             if invitees and account is not None:
@@ -69,17 +72,24 @@ class CalendarController(BaseController):
 
         def done(saved: CalendarEvent) -> None:
             self.event_added.emit(saved)
-            self.info.emit("Event added" + (" and invitation sent" if invitees else ""))
+            where = {"google": " to Google Calendar", "microsoft": " to Outlook Calendar"}.get(saved.source, "")
+            self.info.emit(f"Event added{where}" + (" and invitation sent" if invitees else ""))
             self.reload()
 
         def failed(exc: BaseException) -> None:
             self.reload()  # the event may be saved even if the invitation failed
             self.error.emit(friendly_message(exc))
 
-        self.run_task(work, on_success=done, on_error=failed, busy_message="Saving event …" if invitees else "")
+        remote = account is not None and account.provider in ("google", "microsoft")
+        self.run_task(work, on_success=done, on_error=failed,
+                      busy_message="Saving event …" if invitees or remote else "")
 
     def delete_event(self, event_id: int) -> None:
-        self.run_task(self._service.delete_event, event_id, on_success=lambda _: self.reload())
+        def failed(exc: BaseException) -> None:
+            self.reload()
+            self.error.emit(friendly_message(exc))
+
+        self.run_task(self._service.delete_event, event_id, on_success=lambda _: self.reload(), on_error=failed)
 
     def import_ics(self, path: str, on_done: Optional[Callable[[list], None]] = None) -> None:
         """Sequence diagram 4.1.5: 'Add to calendar' on a .ics attachment."""

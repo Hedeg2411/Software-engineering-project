@@ -2,8 +2,10 @@
 
 * Parses .ics attachments and stores the events locally.
 * Creates local events and builds .ics invitations for outgoing mail.
-* Fetches events from Google Calendar and Microsoft Graph (read-only) for the
-  logged-in accounts and caches them in SQLite.
+* Fetches events from Google Calendar and Microsoft Graph for the logged-in
+  accounts and caches them in SQLite.
+* Events created in the app are written to the active account's own calendar
+  (the provider sends the invitations); deleting such an event deletes it there too.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from typing import Callable, Optional
 
 from malemail.models.auth_session_manager import PURPOSE_CALENDAR, AuthSessionManager
 from malemail.models.entities import Account, CalendarEvent
-from malemail.models.errors import AuthExpiredError, IcsParseError, NetworkError
+from malemail.models.errors import AuthExpiredError, IcsParseError, MaleMailError, NetworkError
 from malemail.models.local_storage import LocalStorage
 
 log = logging.getLogger(__name__)
@@ -127,11 +129,92 @@ def _http_get(url: str, headers: dict, params: dict) -> dict:
     return response.json()
 
 
+HttpSend = Callable[[str, str, dict, dict, Optional[dict]], Optional[dict]]
+
+WRITE_DENIED_MESSAGE = (
+    "MaleMail is not allowed to change your calendar yet. Log out of this account and log in again to allow it."
+)
+
+
+def _http_send(method: str, url: str, headers: dict, params: dict, body: Optional[dict]) -> Optional[dict]:
+    """POST/DELETE against Google Calendar or Microsoft Graph. A missing event on DELETE counts as done."""
+    import requests
+
+    try:
+        response = requests.request(method, url, headers=headers, params=params, json=body, timeout=20)
+    except requests.RequestException as exc:
+        raise NetworkError("No connection to the calendar service.", str(exc)) from exc
+    if method == "DELETE" and response.status_code in (404, 410):
+        return None
+    if response.status_code in (401, 403):
+        raise AuthExpiredError(WRITE_DENIED_MESSAGE, response.text[:300])
+    if response.status_code >= 400:
+        raise MaleMailError("The calendar service rejected the event.", f"{response.status_code} {response.text[:300]}")
+    return response.json() if response.content else None
+
+
+def _local_aware(value: datetime | date) -> datetime:
+    if not isinstance(value, datetime):
+        value = datetime.combine(value, time(0))
+    return value.astimezone()  # naive values are local wall-clock time
+
+
+def _day(value: datetime | date) -> date:
+    return value.date() if isinstance(value, datetime) else value
+
+
+def google_event_body(event: CalendarEvent, invitees: list[str]) -> dict:
+    body: dict = {"summary": event.title, "location": event.location, "description": event.description}
+    if event.all_day:
+        body["start"] = {"date": _day(event.start).isoformat()}
+        body["end"] = {"date": max(_day(event.end), _day(event.start) + timedelta(days=1)).isoformat()}
+    else:
+        body["start"] = {"dateTime": _local_aware(event.start).isoformat()}
+        body["end"] = {"dateTime": _local_aware(event.end).isoformat()}
+    if invitees:
+        body["attendees"] = [{"email": address} for address in invitees]
+    return body
+
+
+def microsoft_event_body(event: CalendarEvent, invitees: list[str]) -> dict:
+    if event.all_day:
+        start = datetime.combine(_day(event.start), time(0))
+        end = datetime.combine(max(_day(event.end), _day(event.start) + timedelta(days=1)), time(0))
+        times = {"start": {"dateTime": start.isoformat(), "timeZone": "UTC"},
+                 "end": {"dateTime": end.isoformat(), "timeZone": "UTC"}}
+    else:
+        to_utc = lambda v: _local_aware(v).astimezone(timezone.utc).replace(tzinfo=None).isoformat()  # noqa: E731
+        times = {"start": {"dateTime": to_utc(event.start), "timeZone": "UTC"},
+                 "end": {"dateTime": to_utc(event.end), "timeZone": "UTC"}}
+    body: dict = {
+        "subject": event.title,
+        "isAllDay": event.all_day,
+        "body": {"contentType": "text", "content": event.description},
+        **times,
+    }
+    if event.location:
+        body["location"] = {"displayName": event.location}
+    if invitees:
+        body["attendees"] = [{"emailAddress": {"address": a}, "type": "required"} for a in invitees]
+    return body
+
+
+GOOGLE_EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+GRAPH_EVENTS_URL = "https://graph.microsoft.com/v1.0/me/events"
+
+
 class CalendarService:
-    def __init__(self, storage: LocalStorage, auth: AuthSessionManager, http_get: Optional[HttpGet] = None):
+    def __init__(
+        self,
+        storage: LocalStorage,
+        auth: AuthSessionManager,
+        http_get: Optional[HttpGet] = None,
+        http_send: Optional[HttpSend] = None,
+    ):
         self._storage = storage
         self._auth = auth
         self._get = http_get or _http_get
+        self._send = http_send or _http_send
 
     # ------------------------------------------------------------- local
     def import_ics_file(self, path: Path | str) -> list[CalendarEvent]:
@@ -154,9 +237,38 @@ class CalendarService:
         return self._storage.list_events(start, end)
 
     def delete_event(self, event_id: int) -> None:
+        """Delete locally; events that live in Google/Outlook are deleted there first."""
+        event = self._storage.get_event(event_id)
+        if event is None:
+            return
+        if event.source in ("google", "microsoft") and event.account_id is not None and event.external_id:
+            account = self._storage.get_account(event.account_id)
+            if account is not None:
+                headers = {"Authorization": f"Bearer {self._auth.access_token(account, PURPOSE_CALENDAR)}"}
+                if event.source == "google":
+                    self._send("DELETE", f"{GOOGLE_EVENTS_URL}/{event.external_id}", headers, {"sendUpdates": "all"}, None)
+                else:
+                    self._send("DELETE", f"{GRAPH_EVENTS_URL}/{event.external_id}", headers, {}, None)
         self._storage.delete_event(event_id)
 
     # ------------------------------------------------------------ remote
+    def add_remote_event(self, account: Account, event: CalendarEvent, invitees: list[str]) -> CalendarEvent:
+        """Create the event in the account's own calendar (Google/Outlook) and cache it.
+
+        The provider sends the invitations to the attendees itself.
+        """
+        headers = {"Authorization": f"Bearer {self._auth.access_token(account, PURPOSE_CALENDAR)}"}
+        if account.provider == "google":
+            created = self._send("POST", GOOGLE_EVENTS_URL, headers, {"sendUpdates": "all"},
+                                 google_event_body(event, invitees))
+        else:
+            created = self._send("POST", GRAPH_EVENTS_URL, headers, {}, microsoft_event_body(event, invitees))
+        event.source = account.provider
+        event.external_id = (created or {}).get("id", "")
+        event.account_id = account.id
+        self._storage.add_event(event)
+        return event
+
     def sync_account(self, account: Account) -> int:
         token = self._auth.access_token(account, PURPOSE_CALENDAR)
         headers = {"Authorization": f"Bearer {token}"}

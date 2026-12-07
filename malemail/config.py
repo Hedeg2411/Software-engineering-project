@@ -96,7 +96,7 @@ GOOGLE_SCOPES = [
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
     "https://mail.google.com/",
-    "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/calendar.events",  # read + create/delete events
 ]
 
 MICROSOFT_AUTHORITY = "https://login.microsoftonline.com/common"
@@ -104,4 +104,4 @@ MICROSOFT_MAIL_SCOPES = [
     "https://outlook.office.com/IMAP.AccessAsUser.All",
     "https://outlook.office.com/SMTP.Send",
 ]
-MICROSOFT_CALENDAR_SCOPES = ["https://graph.microsoft.com/Calendars.Read"]
+MICROSOFT_CALENDAR_SCOPES = ["https://graph.microsoft.com/Calendars.ReadWrite"]

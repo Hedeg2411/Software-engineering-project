@@ -11,7 +11,7 @@ MaleMail er en e-mailklient til Windows skrevet i Python 3.13 og PySide6 (Qt 6).
 - Composer med To/Cc/Bcc-chips, fed/kursiv/understreget, liste, link, skriftstørrelse og vedhæftninger på max 25 MB i alt. Signatur indsættes automatisk. Composeren kan åbnes i sit eget vindue, og ufærdige beskeder gemmes som kladde.
 - Lokal søgning i afsender, emne og brødtekst, som også virker offline.
 - Spamfilter: en automatisk pointregel og en blacklist med ord.
-- Kalender med månedsvisning, *Add Event* (med invitationer via e-mail), import af `.ics`-filer, "Add to calendar" på `.ics`-vedhæftninger og skrivebeskyttet synk af Google/Outlook-kalenderen.
+- Kalender med månedsvisning, import af `.ics`-filer, "Add to calendar" på `.ics`-vedhæftninger og synk med Google/Outlook-kalenderen. *Add Event* opretter begivenheden direkte i den aktive kontos Google- eller Outlook-kalender, og Google/Microsoft sender invitationerne. Sletter man en sådan begivenhed i appen, slettes den også i Google/Outlook.
 - To temaer: mørkeblå og lyseblå.
 - Offline-tilstand: cachet post kan læses, og ændringer sættes i kø og sendes, når forbindelsen er tilbage.
 
@@ -31,7 +31,7 @@ Login-nøglerne ligger i mappen `config/` i projektroden. Mappen er **git-ignore
 ### Gmail – `config/credentials.json`
 
 1. Gå til <https://console.cloud.google.com/>, opret et projekt og aktivér **Gmail API** og **Google Calendar API**.
-2. Under **OAuth consent screen**: vælg *External* og tilføj scopes `https://mail.google.com/`, `.../auth/calendar.readonly`, `openid` og `.../auth/userinfo.email`. Tilføj jeres egne konti som *Test users*.
+2. Under **OAuth consent screen**: vælg *External* og tilføj scopes `https://mail.google.com/`, `.../auth/calendar.events`, `openid` og `.../auth/userinfo.email`. Tilføj jeres egne konti som *Test users*.
 3. Under **Credentials → Create credentials → OAuth client ID**: vælg typen **Desktop app**.
 4. Download JSON-filen og gem den som `config/credentials.json`.
 
@@ -40,7 +40,7 @@ Login-nøglerne ligger i mappen `config/` i projektroden. Mappen er **git-ignore
 1. Gå til <https://entra.microsoft.com/> → **App registrations → New registration**.
 2. Vælg *Accounts in any organizational directory and personal Microsoft accounts*.
 3. Under **Authentication**: tilføj platformen **Mobile and desktop applications** med redirect URI `http://localhost` og slå *Allow public client flows* til.
-4. Under **API permissions**: tilføj de delegerede tilladelser `IMAP.AccessAsUser.All`, `SMTP.Send` (Office 365 Exchange Online), `Calendars.Read` (Microsoft Graph) samt `offline_access`.
+4. Under **API permissions**: tilføj de delegerede tilladelser `IMAP.AccessAsUser.All`, `SMTP.Send` (Office 365 Exchange Online), `Calendars.ReadWrite` (Microsoft Graph) samt `offline_access`.
 5. Opret filen `config/microsoft_client.json` med indholdet:
 
 ```json

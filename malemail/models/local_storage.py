@@ -660,6 +660,13 @@ class LocalStorage:
 
         return self._run(op)
 
+    def get_event(self, event_id: int) -> Optional[CalendarEvent]:
+        def op(c: sqlite3.Connection) -> Optional[CalendarEvent]:
+            row = c.execute("SELECT * FROM calendar_events WHERE id=?", (event_id,)).fetchone()
+            return self._event(row) if row else None
+
+        return self._run(op)
+
     def delete_event(self, event_id: int) -> None:
         self._run(lambda c: c.execute("DELETE FROM calendar_events WHERE id=?", (event_id,)))
 

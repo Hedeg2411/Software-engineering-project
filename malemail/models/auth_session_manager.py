@@ -97,7 +97,10 @@ class GoogleProvider:
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
 
-        creds = Credentials.from_authorized_user_info(json.loads(token_data), config.GOOGLE_SCOPES)
+        # Refresh with the scopes the user actually granted, so a login made before the
+        # scope list grew keeps working for mail (calendar writes then ask for a new login).
+        info = json.loads(token_data)
+        creds = Credentials.from_authorized_user_info(info, info.get("scopes") or config.GOOGLE_SCOPES)
         if not creds.valid:
             try:
                 creds.refresh(Request())
