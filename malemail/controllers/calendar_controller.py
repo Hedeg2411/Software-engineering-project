@@ -29,6 +29,7 @@ class CalendarController(BaseController):
     events_loaded = Signal(list)
     event_added = Signal(object)
     info = Signal(str)
+    sync_running = Signal(bool)
 
     def __init__(self, service: CalendarService, outbound: OutboundMimeService, parent: Optional[QObject] = None):
         super().__init__(parent)
@@ -37,6 +38,8 @@ class CalendarController(BaseController):
         self._range: tuple[date, date] = month_grid_range(date.today().year, date.today().month)
         self._accounts: list[Account] = []
         self._active: Optional[Account] = None
+        self._syncing = False
+        self._report = False
 
     def set_accounts(self, accounts: list[Account], active: Optional[Account]) -> None:
         self._accounts = accounts
@@ -89,7 +92,15 @@ class CalendarController(BaseController):
             self.reload()
             self.error.emit(friendly_message(exc))
 
-        self.run_task(self._service.delete_event, event_id, on_success=lambda _: self.reload(), on_error=failed)
+        def done(event: Optional[CalendarEvent]) -> None:
+            where = {"google": " from Google Calendar", "microsoft": " from Outlook Calendar"}.get(
+                event.source if event else "", ""
+            )
+            self.info.emit(f"Event deleted{where}")
+            self.reload()
+
+        self.run_task(self._service.delete_event, event_id, on_success=done, on_error=failed,
+                      busy_message="Deleting event …")
 
     def import_ics(self, path: str, on_done: Optional[Callable[[list], None]] = None) -> None:
         """Sequence diagram 4.1.5: 'Add to calendar' on a .ics attachment."""
@@ -102,8 +113,21 @@ class CalendarController(BaseController):
 
         self.run_task(self._service.import_ics_file, path, on_success=done)
 
-    def sync_remote(self) -> None:
+    def refresh(self) -> None:
+        """Refresh button: sync now and say how it went."""
+        self.sync_remote(report=True)
+
+    def sync_remote(self, report: bool = False) -> None:
+        if self._syncing:
+            self._report = self._report or report
+            return
         accounts = list(self._accounts)
+        if not accounts:
+            if report:
+                self.error.emit("Log in to refresh the calendar.")
+            return
+        self._syncing, self._report = True, report
+        self.sync_running.emit(True)
 
         def work() -> int:
             total = 0
@@ -119,8 +143,23 @@ class CalendarController(BaseController):
                 raise errors[0]
             return total
 
+        def finish() -> bool:
+            self._syncing = False
+            self.sync_running.emit(False)
+            report, self._report = self._report, False
+            return report
+
+        def done(_total: int) -> None:
+            if finish():
+                self.info.emit("Calendar updated")
+            self.reload()
+
         def failed(exc: BaseException) -> None:
-            if not isinstance(exc, NetworkError):
+            report = finish()
+            if isinstance(exc, NetworkError):
+                if report:
+                    self.error.emit("Could not refresh: no connection to the calendar service.")
+            else:
                 self.error.emit(friendly_message(exc))
 
-        self.run_task(work, on_success=lambda _: self.reload(), on_error=failed)
+        self.run_task(work, on_success=done, on_error=failed)

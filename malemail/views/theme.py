@@ -168,6 +168,10 @@ QPushButton:disabled {{ color: {p.faint}; border-color: {p.border}; }}
 #ToolbarAction {{ background: transparent; border: none; border-radius: 8px; padding: 4px 6px; font-size: 13px; color: {p.muted}; }}
 #ToolbarAction:hover {{ background: {p.card}; color: {p.text}; }}
 #ToolbarAction:disabled {{ color: {p.faint}; }}
+#ToolbarAction[busy="true"], QPushButton[busy="true"] {{ background: {p.card}; color: {p.accent}; font-weight: 600; }}
+#EventDelete {{ background: transparent; border: none; border-radius: 6px; padding: 0; }}
+#EventDelete:hover {{ background: {p.card_hover}; }}
+#ToolbarDivider {{ color: {p.border}; background: {p.border}; max-width: 1px; margin: 0 4px; }}
 #GmailButton {{
     background: #ffffff; color: #1f1f1f; border: 1px solid #dadce0; border-radius: 8px;
     font-size: 16px; font-weight: 500; padding: 10px 18px; text-align: left;

@@ -85,6 +85,7 @@ class MailController(BaseController):
         self._list_request = 0
         self._open_request = 0
         self._syncing = False
+        self._manual_refresh = False
         self._offline = False
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.sync_all)
@@ -173,6 +174,14 @@ class MailController(BaseController):
     def sync_all(self) -> None:
         self._sync(list(FOLDER_ROLES))
 
+    def refresh(self) -> None:
+        """Refresh button / F5: sync now and report the outcome, so the click is visibly answered."""
+        if self._account is None:
+            return
+        self._manual_refresh = True
+        if not self._syncing:  # a running sync reports when it finishes
+            self.sync_all()
+
     def _sync(self, roles: list[str]) -> None:
         if self._account is None or self._syncing:
             return
@@ -194,12 +203,19 @@ class MailController(BaseController):
         self._set_offline(False)
         if self._account and account.id == self._account.id:
             self.reload()
+        if self._manual_refresh:
+            self._manual_refresh = False
+            new = getattr(report, "new_messages", 0)
+            self.info.emit(f"Mail updated: {new} new email{'s' if new != 1 else ''}" if new else "Mail is up to date")
 
     def _sync_failed(self, account: Account, exc: BaseException) -> None:
         self._syncing = False
         self.sync_running.emit(False)
+        manual, self._manual_refresh = self._manual_refresh, False
         if isinstance(exc, NetworkError):
             self._set_offline(True)  # R6: stop syncing, keep cached mail browsable
+            if manual:
+                self.error.emit("Could not refresh: no connection to the mail server.")
             return
         if isinstance(exc, AuthExpiredError):
             self.session_expired.emit()

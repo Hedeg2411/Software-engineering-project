@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMenu,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QTableView,
@@ -36,7 +37,7 @@ from malemail.controllers.calendar_controller import month_grid_range
 from malemail.models.entities import CalendarEvent
 from malemail.views import icons
 from malemail.views.theme import Palette, qcolor
-from malemail.views.widgets import RecipientField, repolish
+from malemail.views.widgets import IconSpinner, RecipientField, repolish
 
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 MAX_PILLS = 3
@@ -287,11 +288,12 @@ class CalendarView(QWidget):
         title.setObjectName("PageTitle")
         header.addWidget(title)
         header.addStretch()
-        self._sync = QPushButton()
-        self._sync.setObjectName("IconButton")
-        self._sync.setToolTip("Sync Google / Outlook calendar")
-        self._sync.setIconSize(QSize(18, 18))
+        self._sync = QPushButton("Refresh")
+        self._sync.setToolTip("Get the latest events from Google / Outlook (F5)")
+        self._sync.setIconSize(QSize(16, 16))
+        self._sync.setCursor(Qt.CursorShape.PointingHandCursor)
         self._sync.clicked.connect(self.sync_requested.emit)
+        self._sync_spinner = IconSpinner(self._sync, "refresh", 16)
         header.addWidget(self._sync)
         self._import = QPushButton("Import .ics")
         self._import.setIconSize(QSize(16, 16))
@@ -377,7 +379,19 @@ class CalendarView(QWidget):
     # ------------------------------------------------------------- public
     def set_can_invite(self, can: bool) -> None:
         self._can_invite = can
-        self._sync.setEnabled(can)
+        self._sync.setEnabled(can and not self._sync_spinner.running)
+
+    def set_refreshing(self, running: bool) -> None:
+        self._sync.setText("Refreshing …" if running else "Refresh")
+        self._sync.setEnabled(not running and self._can_invite)
+        self._sync.setProperty("busy", running)
+        repolish(self._sync)
+        if running:
+            self._sync_spinner.start(self._palette.accent if self._palette else "#2f80d8")
+        else:
+            self._sync_spinner.stop()
+            if self._palette:
+                self._sync.setIcon(icons.icon("refresh", self._palette.text, 16))
 
     def current_month(self) -> tuple[int, int]:
         return self._year, self._month
@@ -445,10 +459,23 @@ class CalendarView(QWidget):
         layout = QVBoxLayout(card)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(2)
+        head = QHBoxLayout()
+        head.setSpacing(6)
         title = QLabel(ev.title)
         title.setWordWrap(True)
         title.setStyleSheet("font-weight: 600;")
-        layout.addWidget(title)
+        head.addWidget(title, 1)
+        if ev.id is not None:
+            trash = QPushButton()
+            trash.setObjectName("EventDelete")
+            trash.setToolTip("Delete event")
+            trash.setCursor(Qt.CursorShape.PointingHandCursor)
+            trash.setFixedSize(24, 24)
+            trash.setIconSize(QSize(15, 15))
+            trash.setIcon(icons.icon("trash", self._palette.muted if self._palette else "#8aa0b8", 15))
+            trash.clicked.connect(lambda _=False, e=ev: self._confirm_delete(e))
+            head.addWidget(trash, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(head)
         when = QLabel(time_label(ev))
         when.setObjectName("Muted")
         layout.addWidget(when)
@@ -464,15 +491,29 @@ class CalendarView(QWidget):
             layout.addWidget(src)
         if ev.description:
             card.setToolTip(ev.description)
-        if ev.id is not None and ev.source in ("local", "ics"):
+        if ev.id is not None:
             card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             card.customContextMenuRequested.connect(lambda pos, e=ev, c=card: self._event_menu(e, c, pos))
         return card
 
     def _event_menu(self, ev: CalendarEvent, card: QWidget, pos) -> None:
         menu = QMenu(self)
-        menu.addAction("Delete event", lambda: self.delete_event_requested.emit(ev.id))
+        menu.addAction("Delete event", lambda: self._confirm_delete(ev))
         menu.exec(card.mapToGlobal(pos))
+
+    def _confirm_delete(self, ev: CalendarEvent) -> None:
+        """Every event can be deleted; Google/Outlook events are deleted in that calendar too."""
+        remote = {"google": "Google Calendar", "microsoft": "Outlook Calendar"}.get(ev.source)
+        text = f"Delete “{ev.title}”?"
+        if remote:
+            text += f"\n\nIt is also deleted from your {remote}. If you were invited, it is removed from your calendar."
+        answer = QMessageBox.question(
+            self, "Delete event", text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.delete_event_requested.emit(ev.id)
 
     def _open_add_dialog(self, day: date) -> None:
         dialog = EventDialog(day, self._can_invite, self._palette, self)
@@ -490,6 +531,7 @@ class CalendarView(QWidget):
         self._palette = p
         self._prev.setIcon(icons.icon("chevron_left", p.text, 18))
         self._next.setIcon(icons.icon("chevron_right", p.text, 18))
-        self._sync.setIcon(icons.icon("refresh", p.text, 18))
+        if not self._sync_spinner.running:
+            self._sync.setIcon(icons.icon("refresh", p.text, 16))
         self._import.setIcon(icons.icon("download", p.text, 16))
         self._render()

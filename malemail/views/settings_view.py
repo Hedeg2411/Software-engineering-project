@@ -73,9 +73,10 @@ class SettingsView(QWidget):
 
         # Signature
         self._signature_card, signature = self._section(column, "signature", "Signature")
-        note = QLabel("Added automatically to new messages, replies and forwards.")
-        note.setObjectName("Muted")
-        signature.addWidget(note)
+        self._sig_note = QLabel("Added automatically to new messages, replies and forwards.")
+        self._sig_note.setObjectName("Muted")
+        self._sig_note.setWordWrap(True)
+        signature.addWidget(self._sig_note)
         self.signature = QPlainTextEdit()
         self.signature.setPlaceholderText("Best regards,\nYour name")
         self.signature.setFixedHeight(110)
@@ -142,13 +143,19 @@ class SettingsView(QWidget):
         self._spam_card.setVisible(logged_in)
         self._back.setVisible(not logged_in)
 
-    def load(self, theme: str, signature: str, auto_rule: bool, blacklist: list[str]) -> None:
+    def load(self, theme: str, signature: str, auto_rule: bool, blacklist: list[str], account_email: str = "") -> None:
         index = self.theme.findData(theme)
         self.theme.blockSignals(True)
         self.theme.setCurrentIndex(max(index, 0))
         self.theme.blockSignals(False)
         self.signature.setPlainText(signature)
         self._sig_saved.setText("")
+        self._sig_note.setText(
+            f"Signature for {account_email}. Each account has its own signature, added automatically to "
+            "new messages, replies and forwards."
+            if account_email
+            else "Added automatically to new messages, replies and forwards."
+        )
         self.auto_rule.blockSignals(True)
         self.auto_rule.setChecked(auto_rule)
         self.auto_rule.blockSignals(False)

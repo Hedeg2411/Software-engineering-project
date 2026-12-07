@@ -100,9 +100,72 @@ def test_settings_persist(qtbot, window, storage, token_store):
     assert storage.get_blacklist() == ["casino"]
     window.settings_view.signature.setPlainText("Best regards")
     window.settings_view._save_signature()
-    assert storage.get_setting("signature") == "Best regards"
+    assert storage.get_setting("signature:me@example.com") == "Best regards"
     window.compose_new()
     assert "Best regards" in window.composer.editor.toPlainText()
+
+
+def test_signature_is_per_account(qtbot, window, storage, token_store):
+    first = log_in(qtbot, window, storage, token_store)
+    window.settings_view.signature.setPlainText("Sig one")
+    window.settings_view._save_signature()
+
+    second = storage.add_account("two@example.com", "google", "Two", make_active=True)
+    token_store.save(second.email, "google", "token")
+    window._auth._set_accounts(storage.list_accounts())
+    qtbot.waitUntil(lambda: window._mail.account is not None and window._mail.account.id == second.id, timeout=5000)
+    assert window.settings_view.signature.toPlainText() == ""
+    window.compose_new()
+    assert "Sig one" not in window.composer.editor.toPlainText()
+    window.settings_view.signature.setPlainText("Sig two")
+    window.settings_view._save_signature()
+
+    assert storage.get_setting(f"signature:{first.email}") == "Sig one"
+    assert storage.get_setting("signature:two@example.com") == "Sig two"
+
+
+def test_refresh_button_shows_progress_and_result(qtbot, window, storage, token_store):
+    log_in(qtbot, window, storage, token_store)
+    qtbot.waitUntil(lambda: not window._mail._syncing, timeout=5000)
+    messages = []
+    window._mail.error.connect(messages.append)
+    window.mail_view.set_refreshing(True)
+    assert window.mail_view.refresh_action.text() == "Refreshing …"
+    assert not window.mail_view.refresh_action.isEnabled()
+    window.mail_view.set_refreshing(False)
+    window.mail_view.refresh_action.click()  # the fake server is offline
+    qtbot.waitUntil(lambda: bool(messages), timeout=5000)
+    assert "Could not refresh" in messages[0]
+    assert window.mail_view.refresh_action.text() == "Refresh" and window.mail_view.refresh_action.isEnabled()
+
+
+def test_drafts_toolbar_only_offers_edit_and_delete(qtbot, window, storage, token_store):
+    log_in(qtbot, window, storage, token_store)
+    window.navigate("drafts")
+    visible = [k for k, a in window.mail_view.actions.items() if not a.isHidden()]
+    assert visible == ["edit", "delete"]
+    window.navigate("inbox")
+    visible = [k for k, a in window.mail_view.actions.items() if not a.isHidden()]
+    assert "edit" not in visible and {"reply", "forward", "delete"} <= set(visible)
+
+
+def test_google_events_can_be_deleted_from_the_calendar(qtbot, window, storage, token_store, monkeypatch):
+    from datetime import datetime
+
+    from malemail.models.entities import CalendarEvent
+
+    account = log_in(qtbot, window, storage, token_store)
+    event = CalendarEvent("Invite", datetime(2026, 12, 8, 10), datetime(2026, 12, 8, 11),
+                          source="google", external_id="g1", account_id=account.id)
+    storage.add_event(event)
+    deleted = []
+    window._calendar._service._send = lambda method, url, *a: deleted.append((method, url))
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or QMessageBox.StandardButton.Yes)
+    window.calendar_view._confirm_delete(event)
+    qtbot.waitUntil(lambda: storage.get_event(event.id) is None, timeout=5000)
+    assert "Google Calendar" in asked[0]
+    assert deleted and deleted[0][0] == "DELETE" and deleted[0][1].endswith("/g1")
 
 
 def test_delete_draft_from_drafts_folder_and_composer(qtbot, window, storage, token_store, monkeypatch):

@@ -338,8 +338,60 @@ class ToolbarAction(QToolButton):
         self._filled = filled
 
     def apply_theme(self, palette: Palette) -> None:
+        spinner = getattr(self, "spinner", None)
+        if spinner is not None and spinner.running:
+            return  # the spinner owns the icon while it runs
         color = palette.star if self._filled else palette.muted
         self.setIcon(icons.icon(self.icon_name, color, 24, filled=self._filled))
+
+
+class IconSpinner(QObject):
+    """Rotates a button's icon while something is running (e.g. 'Refresh' -> 'Refreshing …')."""
+
+    def __init__(self, button, icon_name: str, size: int):
+        super().__init__(button)
+        self._button = button
+        self._name = icon_name
+        self._size = size
+        self._angle = 0
+        self._color = "#2f80d8"
+        self._timer = QTimer(self)
+        self._timer.setInterval(40)
+        self._timer.timeout.connect(self._tick)
+
+    @property
+    def running(self) -> bool:
+        return self._timer.isActive()
+
+    def start(self, color: str) -> None:
+        self._color = color
+        if not self._timer.isActive():
+            self._angle = 0
+            self._timer.start()
+            self._tick()
+
+    def stop(self) -> None:
+        self._timer.stop()
+
+    def _tick(self) -> None:
+        from PySide6.QtGui import QIcon, QPixmap, QTransform
+
+        self._angle = (self._angle + 18) % 360
+        base = icons.pixmap(self._name, self._color, self._size)
+        canvas = QPixmap(base.size())
+        canvas.setDevicePixelRatio(base.devicePixelRatio())
+        canvas.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(canvas)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        half = self._size / 2
+        painter.setTransform(QTransform().translate(half, half).rotate(self._angle).translate(-half, -half))
+        painter.drawPixmap(0, 0, base)
+        painter.end()
+        # Disabled buttons grey their icon out; register the same pixmap for that mode.
+        icon = QIcon()
+        icon.addPixmap(canvas, QIcon.Mode.Normal)
+        icon.addPixmap(canvas, QIcon.Mode.Disabled)
+        self._button.setIcon(icon)
 
 
 def icon_label(name: str, color: str, size: int = 20) -> QLabel:

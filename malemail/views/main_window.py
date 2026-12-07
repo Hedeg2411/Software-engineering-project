@@ -137,6 +137,8 @@ class MainWindow(QMainWindow):
         mail.email_updated.connect(self.mail_view.update_email)
         mail.email_removed.connect(self.mail_view.remove_email)
         mail.sync_running.connect(self.sidebar.set_syncing)
+        mail.sync_running.connect(self.mail_view.set_refreshing)
+        self.mail_view.refresh_requested.connect(mail.refresh)
         mail.offline_changed.connect(self.sidebar.set_offline)
         mail.busy_changed.connect(self._on_mail_busy)
         mail.email_sent.connect(self._on_sent)
@@ -166,7 +168,8 @@ class MainWindow(QMainWindow):
         self.calendar_view.add_event_requested.connect(cal.add_event)
         self.calendar_view.delete_event_requested.connect(cal.delete_event)
         self.calendar_view.import_requested.connect(cal.import_ics)
-        self.calendar_view.sync_requested.connect(cal.sync_remote)
+        self.calendar_view.sync_requested.connect(cal.refresh)
+        cal.sync_running.connect(self.calendar_view.set_refreshing)
 
         # account page
         self.account_view.switch_requested.connect(self._switch_account)
@@ -177,7 +180,7 @@ class MainWindow(QMainWindow):
         # settings (both instances share the same handlers)
         for view in (self.settings_view, self.pre_login_settings):
             view.theme_changed.connect(self._set_theme)
-            view.signature_changed.connect(lambda text: self._storage.set_setting("signature", text))
+            view.signature_changed.connect(self._save_signature)
             view.auto_rule_changed.connect(lambda on: self._storage.set_setting("spam_auto_rule", "1" if on else "0"))
             view.blacklist_add.connect(self._blacklist_add)
             view.blacklist_remove.connect(self._blacklist_remove)
@@ -191,30 +194,39 @@ class MainWindow(QMainWindow):
     def _shortcuts(self) -> None:
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self.compose_new)
         QShortcut(QKeySequence.StandardKey.Find, self, activated=self._focus_search)
-        QShortcut(QKeySequence("F5"), self, activated=self._mail.sync_all)
+        QShortcut(QKeySequence("F5"), self, activated=self._refresh_current)
 
     # ------------------------------------------------------------- theme
     def _load_settings(self) -> None:
         theme = self._storage.get_setting("theme", "dark")
         self._theme.set_theme(theme)
-        for view in (self.settings_view, self.pre_login_settings):
-            view.load(
-                theme,
-                self._storage.get_setting("signature", ""),
-                self._storage.get_setting("spam_auto_rule", "1") == "1",
-                self._storage.get_blacklist(),
-            )
+        self._fill_settings(theme)
 
     def _set_theme(self, key: str) -> None:
         self._storage.set_setting("theme", key)
         self._theme.set_theme(key)
+        self._fill_settings(key)
+
+    def _fill_settings(self, theme: str) -> None:
+        account = self._mail.account
         for view in (self.settings_view, self.pre_login_settings):
             view.load(
-                key,
-                self._storage.get_setting("signature", ""),
+                theme,
+                self._signature(),
                 self._storage.get_setting("spam_auto_rule", "1") == "1",
                 self._storage.get_blacklist(),
+                account.email if account else "",
             )
+
+    @staticmethod
+    def _signature_key(account: Account) -> str:
+        return f"signature:{account.email.lower()}"
+
+    def _save_signature(self, text: str) -> None:
+        """Signatures are stored per mail account (one per logged-in account)."""
+        account = self._mail.account
+        if account is not None:
+            self._storage.set_setting(self._signature_key(account), text)
 
     def _apply_theme(self, p: Palette) -> None:
         QApplication.instance().setStyleSheet(stylesheet(p))
@@ -277,6 +289,7 @@ class MainWindow(QMainWindow):
             self.composer.reset()
             self._mail.set_account(account)
             self._show_mail("inbox", load=False)
+        self._fill_settings(self._storage.get_setting("theme", "dark"))  # signature of the new account
         self.setWindowTitle(f"{APP_NAME} – {account.email}")
 
     def _add_account(self) -> None:
@@ -338,6 +351,12 @@ class MainWindow(QMainWindow):
     def _on_emails_loaded(self, view: str, rows: list) -> None:
         self.mail_view.set_emails(view, rows)
 
+    def _refresh_current(self) -> None:
+        if self._page == "calendar":
+            self._calendar.refresh()
+        else:
+            self._mail.refresh()
+
     def _focus_search(self) -> None:
         if self._page in MAIL_VIEWS:
             self.mail_view.focus_search()
@@ -348,7 +367,8 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------- composer
     def _signature(self) -> str:
-        return self._storage.get_setting("signature", "")
+        account = self._mail.account
+        return self._storage.get_setting(self._signature_key(account), "") if account else ""
 
     def _show_composer(self) -> None:
         self._page = "compose"

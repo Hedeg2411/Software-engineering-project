@@ -24,7 +24,7 @@ from malemail.models.entities import Email, EmailSummary
 from malemail.views import icons
 from malemail.views.email_viewer import EmailViewer
 from malemail.views.theme import Palette, qcolor
-from malemail.views.widgets import ToolbarAction
+from malemail.views.widgets import IconSpinner, ToolbarAction, repolish
 
 EMPTY_TEXT = {
     "inbox": "Your inbox is empty",
@@ -201,6 +201,7 @@ class MailView(QWidget):
     read_toggle_requested = Signal(object)
     delete_requested = Signal(object)
     draft_open_requested = Signal(object)
+    refresh_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -232,8 +233,20 @@ class MailView(QWidget):
         top.addWidget(search_box)
         top.addStretch()
 
+        self.refresh_action = ToolbarAction("refresh", "Refresh")
+        self.refresh_action.setToolTip("Check for new mail (F5)")
+        self.refresh_action.spinner = IconSpinner(self.refresh_action, "refresh", 24)
+        self.refresh_action.clicked.connect(self.refresh_requested.emit)
+        top.addWidget(self.refresh_action)
+        divider = QFrame()
+        divider.setObjectName("ToolbarDivider")
+        divider.setFrameShape(QFrame.Shape.VLine)
+        divider.setFixedHeight(36)
+        top.addWidget(divider)
+
         self.actions: dict[str, ToolbarAction] = {}
         for key, icon_name, text in (
+            ("edit", "signature", "Edit"),
             ("reply", "reply", "Reply"),
             ("reply_all", "reply_all", "Reply All"),
             ("forward", "forward", "Forward"),
@@ -281,6 +294,7 @@ class MailView(QWidget):
     # --------------------------------------------------------------- data
     def set_view(self, view: str) -> None:
         self._view = view
+        self._update_actions()
         if self._search.text():
             self._search.blockSignals(True)
             self._search.clear()
@@ -344,6 +358,7 @@ class MailView(QWidget):
         if email is None:
             return
         {
+            "edit": self.draft_open_requested,
             "reply": self.reply_requested,
             "reply_all": self.reply_all_requested,
             "forward": self.forward_requested,
@@ -352,9 +367,25 @@ class MailView(QWidget):
             "delete": self.delete_requested,
         }[key].emit(email)
 
+    def set_refreshing(self, running: bool) -> None:
+        """Clear feedback for Refresh: spinning icon, 'Refreshing …' label, button locked."""
+        self.refresh_action.setEnabled(not running)
+        self.refresh_action.setText("Refreshing …" if running else "Refresh")
+        self.refresh_action.setProperty("busy", running)
+        repolish(self.refresh_action)
+        if running:
+            self.refresh_action.spinner.start(self._palette.accent if self._palette else "#2f80d8")
+        else:
+            self.refresh_action.spinner.stop()
+            if self._palette:
+                self.refresh_action.apply_theme(self._palette)
+
     def _update_actions(self) -> None:
         email = self.viewer.current()
-        for action in self.actions.values():
+        drafts = self._view == "drafts"
+        # Drafts only offer Edit (opens the composer) and Delete.
+        for key, action in self.actions.items():
+            action.setVisible(key in ("edit", "delete") if drafts else key != "edit")
             action.setEnabled(email is not None)
         flagged = bool(email and email.is_flagged)
         self.actions["favorite"].set_filled(flagged)
@@ -373,4 +404,5 @@ class MailView(QWidget):
         self._search_icon.setPixmap(icons.pixmap("search", p.muted, 20))
         self.viewer.apply_theme(p)
         self._update_actions()
+        self.refresh_action.apply_theme(p)
         self._list.viewport().update()

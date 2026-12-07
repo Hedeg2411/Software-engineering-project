@@ -236,11 +236,11 @@ class CalendarService:
     def events_between(self, start: date, end: date) -> list[CalendarEvent]:
         return self._storage.list_events(start, end)
 
-    def delete_event(self, event_id: int) -> None:
+    def delete_event(self, event_id: int) -> Optional[CalendarEvent]:
         """Delete locally; events that live in Google/Outlook are deleted there first."""
         event = self._storage.get_event(event_id)
         if event is None:
-            return
+            return None
         if event.source in ("google", "microsoft") and event.account_id is not None and event.external_id:
             account = self._storage.get_account(event.account_id)
             if account is not None:
@@ -250,6 +250,7 @@ class CalendarService:
                 else:
                     self._send("DELETE", f"{GRAPH_EVENTS_URL}/{event.external_id}", headers, {}, None)
         self._storage.delete_event(event_id)
+        return event
 
     # ------------------------------------------------------------ remote
     def add_remote_event(self, account: Account, event: CalendarEvent, invitees: list[str]) -> CalendarEvent:
