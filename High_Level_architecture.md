@@ -35,7 +35,7 @@ skinparam cloud {
 
 ' --- Arkitektur Lag ---
 
-package "Presentation Layer" {
+package "View Layer" {
     component "**User Interface**\n(Inbox, Composer, Calendar, Settings)" as UI
 }
 
