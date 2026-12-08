@@ -30,7 +30,7 @@ from malemail.views.mail_view import MailView
 from malemail.views.settings_view import SettingsView
 from malemail.views.sidebar import Sidebar
 from malemail.views.theme import Palette, stylesheet
-from malemail.views.widgets import ThemeManager, Toast
+from malemail.views.widgets import ActivityPanel, ThemeManager, Toast
 
 MAIL_VIEWS = ("inbox", "favorites", "sent", "spam", "drafts", "trash")
 
@@ -53,7 +53,7 @@ class MainWindow(QMainWindow):
         self._page = "inbox"
         self._mail_page = "inbox"
         self._popouts: list[ComposerWindow] = []
-        self._sending_from: Optional[ComposerView] = None
+        self._unsent: list = []  # (ActivityItem, OutgoingEmail) still sending or failed
         self._calendar_synced = False
 
         self.setWindowTitle(APP_NAME)
@@ -100,6 +100,7 @@ class MainWindow(QMainWindow):
             self._root.addWidget(widget)
         self._app_page = app_page
         self.toast = Toast(self)
+        self.activity = ActivityPanel(self)
 
         self._connect()
         self._shortcuts()
@@ -142,7 +143,6 @@ class MainWindow(QMainWindow):
         mail.offline_changed.connect(self.sidebar.set_offline)
         mail.busy_changed.connect(self._on_mail_busy)
         mail.email_sent.connect(self._on_sent)
-        mail.error.connect(lambda _text: setattr(self, "_sending_from", None))
         mail.session_expired.connect(self._on_session_expired)
         self.mail_view.search_changed.connect(mail.search)
         self.mail_view.email_selected.connect(mail.open_email)
@@ -165,11 +165,17 @@ class MainWindow(QMainWindow):
         # calendar
         cal.events_loaded.connect(self.calendar_view.set_events)
         self.calendar_view.month_changed.connect(cal.load_month)
-        self.calendar_view.add_event_requested.connect(cal.add_event)
+        self.calendar_view.add_event_requested.connect(self._add_event)
         self.calendar_view.delete_event_requested.connect(cal.delete_event)
         self.calendar_view.import_requested.connect(cal.import_ics)
         self.calendar_view.sync_requested.connect(cal.refresh)
         cal.sync_running.connect(self.calendar_view.set_refreshing)
+        # which calendars are shown is remembered between sessions
+        hidden = self._storage.get_setting("calendar_hidden", "")
+        self.calendar_view.set_hidden([k for k in hidden.split("\n") if k])
+        self.calendar_view.hidden_changed.connect(
+            lambda keys: self._storage.set_setting("calendar_hidden", "\n".join(keys))
+        )
 
         # account page
         self.account_view.switch_requested.connect(self._switch_account)
@@ -230,6 +236,7 @@ class MainWindow(QMainWindow):
 
     def _apply_theme(self, p: Palette) -> None:
         QApplication.instance().setStyleSheet(stylesheet(p))
+        self.activity.apply_theme(p)
         for view in (
             self.login_view,
             self.sidebar,
@@ -276,10 +283,12 @@ class MainWindow(QMainWindow):
 
     def _on_accounts(self, accounts: list[Account]) -> None:
         self.account_view.set_accounts(accounts)
+        self.calendar_view.set_accounts(accounts, self._auth.active_account())
 
     def _on_active_account(self, account: Optional[Account]) -> None:
         self._calendar.set_accounts(self._auth.accounts, account)
         self.calendar_view.set_can_invite(account is not None)
+        self.calendar_view.set_accounts(self._auth.accounts, account)
         self._calendar_synced = False
         if account is None:
             self._mail.set_account(None)
@@ -351,6 +360,33 @@ class MainWindow(QMainWindow):
     def _on_emails_loaded(self, view: str, rows: list) -> None:
         self.mail_view.set_emails(view, rows)
 
+    def _add_event(self, event, invitees: list) -> None:
+        """Show in the activity box when the event is saved and the invitations have gone out."""
+        account = next((a for a in self._auth.accounts if a.id == event.account_id), None) or self._mail.account
+        calendar = {"google": "Google Calendar", "microsoft": "Outlook Calendar"}.get(account.provider if account else "")
+        if account is not None and len(self._auth.accounts) > 1 and calendar:
+            calendar += f" ({account.email})"
+        guests = ", ".join(invitees)
+        if invitees:
+            item = self.activity.add(f"Sending invitation for “{event.title}” …", f"To {guests}")
+        else:
+            item = self.activity.add(f"Saving “{event.title}” …", f"To {calendar}" if calendar else "")
+
+        def done(saved) -> None:
+            where = f"Added to your {calendar}" if saved.source in ("google", "microsoft") else "Saved in MaleMail"
+            if invitees:
+                sender = calendar.split()[0] if saved.source in ("google", "microsoft") else "MaleMail"
+                item.succeed(f"Invitation sent for “{saved.title}”",
+                             f"{sender} has sent it to {guests}. {where}.")
+            else:
+                item.succeed(f"“{saved.title}” saved", where + ".")
+
+        def failed(message: str) -> None:
+            what = "invitation" if invitees else "event"
+            item.fail(f"The {what} for “{event.title}” was not saved", message)
+
+        self._calendar.add_event(event, invitees, on_done=done, on_failed=failed)
+
     def _refresh_current(self) -> None:
         if self._page == "calendar":
             self._calendar.refresh()
@@ -421,20 +457,30 @@ class MainWindow(QMainWindow):
             self._mail.delete(old, permanent=True)  # replace the previous server copy
 
     def _send(self, composer: ComposerView, outgoing: OutgoingEmail) -> None:
+        """Close the composer at once (so the mail cannot be sent twice) and follow it in the activity box."""
         if self._mail.offline:
             self.toast.show_message("You are offline. The email was kept in the composer – try again later.", "error")
             return
-        self._sending_from = composer
-        self._mail.send(outgoing)
+        state = composer.get_state()
+        old_draft = composer.draft
+        recipients = ", ".join(outgoing.to + outgoing.cc + outgoing.bcc)
+        subject = outgoing.subject or "(no subject)"
+        item = self.activity.add(f"Sending “{subject}” …", f"To {recipients}")
+        self._unsent.append((item, outgoing))
 
-    def _on_sent(self) -> None:
-        composer = self._sending_from
-        self._sending_from = None
-        if composer is None:
-            return
-        old = composer.draft
-        if old is not None and old.uid is not None:
-            self._mail.delete(old, permanent=True)  # the sent draft is no longer needed
+        def sent() -> None:
+            self._forget_unsent(item)
+            item.succeed(f"Sent “{subject}”", f"To {recipients}")
+            if old_draft is not None and old_draft.uid is not None:
+                self._mail.delete(old_draft, permanent=True)  # the sent draft is no longer needed
+
+        def failed(message: str) -> None:
+            item.fail(f"“{subject}” was not sent", message, "Open and try again", lambda: self._reopen(state, item))
+
+        self._close_composer(composer)
+        self._mail.send(outgoing, on_sent=sent, on_failed=failed)
+
+    def _close_composer(self, composer: ComposerView) -> None:
         composer.reset()
         for window in list(self._popouts):
             if window.composer is composer:
@@ -443,6 +489,20 @@ class MainWindow(QMainWindow):
                 return
         if self._page == "compose":
             self._show_mail(self._mail_page)
+
+    def _forget_unsent(self, item) -> None:
+        self._unsent = [(i, o) for i, o in self._unsent if i is not item]
+
+    def _reopen(self, state: dict, item) -> None:
+        """A failed email goes back into the composer, so nothing that was written is lost."""
+        if not self._prepare_composer():
+            return
+        self._forget_unsent(item)
+        self.composer.load_state(state)
+        self._show_composer()
+
+    def _on_sent(self) -> None:
+        pass  # progress is shown per email in the activity box (see _send)
 
     def _discard(self, composer: ComposerView, draft: Optional[Email]) -> None:
         if draft is not None or composer.has_content():
@@ -555,6 +615,10 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if self._page == "compose" and self.composer.has_content() and self._mail.account is not None:
             self._save_draft(self.composer)
+        if self._mail.account is not None:
+            for item, outgoing in self._unsent:
+                if item.state == "failed":
+                    self._mail.save_draft(outgoing)  # keep emails that could not be sent
         self._close_popouts(save=True)
         self._mail.stop()
         for controller in (self._auth, self._calendar):

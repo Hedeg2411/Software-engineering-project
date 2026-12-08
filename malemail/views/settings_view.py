@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from malemail.views import icons
 from malemail.views.theme import THEMES, Palette
-from malemail.views.widgets import icon_label
+from malemail.views.widgets import icon_label, repolish
 
 
 class SettingsView(QWidget):
@@ -80,6 +80,8 @@ class SettingsView(QWidget):
         self.signature = QPlainTextEdit()
         self.signature.setPlaceholderText("Best regards,\nYour name")
         self.signature.setFixedHeight(110)
+        self._saved_signature = ""
+        self.signature.textChanged.connect(self._update_signature_status)
         signature.addWidget(self.signature)
         save_row = QHBoxLayout()
         save_row.addStretch()
@@ -148,8 +150,9 @@ class SettingsView(QWidget):
         self.theme.blockSignals(True)
         self.theme.setCurrentIndex(max(index, 0))
         self.theme.blockSignals(False)
+        self._saved_signature = signature
         self.signature.setPlainText(signature)
-        self._sig_saved.setText("")
+        self._update_signature_status()
         self._sig_note.setText(
             f"Signature for {account_email}. Each account has its own signature, added automatically to "
             "new messages, replies and forwards."
@@ -166,8 +169,18 @@ class SettingsView(QWidget):
         self.blacklist.addItems(keywords)
 
     def _save_signature(self) -> None:
-        self.signature_changed.emit(self.signature.toPlainText().rstrip())
+        self._saved_signature = self.signature.toPlainText().rstrip()
+        self.signature_changed.emit(self._saved_signature)
         self._sig_saved.setText("Saved ✓")
+        self._sig_saved.setObjectName("SavedLabel")
+        repolish(self._sig_saved)
+
+    def _update_signature_status(self) -> None:
+        """Show 'Not saved' as soon as the text differs from the saved signature."""
+        changed = self.signature.toPlainText().rstrip() != self._saved_signature
+        self._sig_saved.setText("Not saved" if changed else "")
+        self._sig_saved.setObjectName("WarningLabel" if changed else "Muted")
+        repolish(self._sig_saved)
 
     def _add_keyword(self) -> None:
         keyword = self._keyword.text().strip()

@@ -53,8 +53,19 @@ class CalendarController(BaseController):
         start, end = self._range
         self.run_task(self._service.events_between, start, end, on_success=self.events_loaded.emit)
 
-    def add_event(self, event: CalendarEvent, invitees: list[str]) -> None:
-        account = self._active
+    def add_event(
+        self,
+        event: CalendarEvent,
+        invitees: list[str],
+        on_done: Optional[Callable[[CalendarEvent], None]] = None,
+        on_failed: Optional[Callable[[str], None]] = None,
+    ) -> None:
+        """Save the event (and send invitations). on_done / on_failed let the view follow the progress.
+
+        The event goes into the calendar of event.account_id when set (chosen in the dialog),
+        otherwise into the active account's calendar.
+        """
+        account = next((a for a in self._accounts if a.id == event.account_id), None) or self._active
 
         def work() -> CalendarEvent:
             if account is not None and account.provider in ("google", "microsoft"):
@@ -75,17 +86,21 @@ class CalendarController(BaseController):
 
         def done(saved: CalendarEvent) -> None:
             self.event_added.emit(saved)
-            where = {"google": " to Google Calendar", "microsoft": " to Outlook Calendar"}.get(saved.source, "")
-            self.info.emit(f"Event added{where}" + (" and invitation sent" if invitees else ""))
+            if on_done:
+                on_done(saved)
+            else:
+                where = {"google": " to Google Calendar", "microsoft": " to Outlook Calendar"}.get(saved.source, "")
+                self.info.emit(f"Event added{where}" + (" and invitation sent" if invitees else ""))
             self.reload()
 
         def failed(exc: BaseException) -> None:
             self.reload()  # the event may be saved even if the invitation failed
-            self.error.emit(friendly_message(exc))
+            if on_failed:
+                on_failed(friendly_message(exc))
+            else:
+                self.error.emit(friendly_message(exc))
 
-        remote = account is not None and account.provider in ("google", "microsoft")
-        self.run_task(work, on_success=done, on_error=failed,
-                      busy_message="Saving event …" if invitees or remote else "")
+        self.run_task(work, on_success=done, on_error=failed)
 
     def delete_event(self, event_id: int) -> None:
         def failed(exc: BaseException) -> None:

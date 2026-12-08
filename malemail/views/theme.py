@@ -134,6 +134,7 @@ QScrollArea, QScrollArea > QWidget > QWidget, QStackedWidget {{ background: tran
 #Faint {{ color: {p.faint}; }}
 #Separator {{ background: {p.border_strong}; max-height: 1px; min-height: 1px; border: none; }}
 #WarningLabel {{ color: {p.danger}; font-weight: 600; }}
+#SavedLabel {{ color: #3fb27f; font-weight: 600; }}
 
 /* Inputs */
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QDateEdit, QTimeEdit, QSpinBox {{
@@ -169,6 +170,9 @@ QPushButton:disabled {{ color: {p.faint}; border-color: {p.border}; }}
 #ToolbarAction:hover {{ background: {p.card}; color: {p.text}; }}
 #ToolbarAction:disabled {{ color: {p.faint}; }}
 #ToolbarAction[busy="true"], QPushButton[busy="true"] {{ background: {p.card}; color: {p.accent}; font-weight: 600; }}
+#CalendarChip {{ background: transparent; border: 1px solid {p.border}; border-radius: 14px; padding: 4px 12px; color: {p.faint}; }}
+#CalendarChip:checked {{ background: {p.card}; border: 1px solid {p.border_strong}; color: {p.text}; }}
+#CalendarChip:hover {{ background: {p.card_hover}; }}
 #EventDelete {{ background: transparent; border: none; border-radius: 6px; padding: 0; }}
 #EventDelete:hover {{ background: {p.card_hover}; }}
 #ToolbarDivider {{ color: {p.border}; background: {p.border}; max-width: 1px; margin: 0 4px; }}
@@ -209,6 +213,12 @@ QPushButton:disabled {{ color: {p.faint}; border-color: {p.border}; }}
 /* Toast */
 #Toast {{ background: {p.bg_top}; border: 1px solid {p.border_strong}; border-radius: 10px; }}
 #Toast[kind="error"] {{ border: 1px solid {p.danger}; }}
+#ActivityItem {{ background: {p.bg_top}; border: 1px solid {p.border_strong}; border-left: 4px solid {p.accent}; border-radius: 10px; }}
+#ActivityItem[state="done"] {{ border-left: 4px solid #3fb27f; }}
+#ActivityItem[state="failed"] {{ border-left: 4px solid {p.danger}; }}
+#ActivityTitle {{ font-weight: 600; }}
+#ActivityClose {{ background: transparent; border: none; color: {p.muted}; padding: 0; font-size: 12px; }}
+#ActivityClose:hover {{ color: {p.text}; }}
 #OfflineBadge {{ background: {p.chip}; border: 1px solid {p.danger}; border-radius: 10px; padding: 2px 10px; color: {p.danger}; font-size: 12px; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

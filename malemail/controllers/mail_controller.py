@@ -12,7 +12,7 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
@@ -290,25 +290,45 @@ class MailController(BaseController):
         self.run_task(copy, on_success=lambda path: self.info.emit(f"Saved {Path(path).name}"))
 
     # -------------------------------------------------------------- sending
-    def send(self, outgoing: OutgoingEmail) -> None:
+    def send(
+        self,
+        outgoing: OutgoingEmail,
+        on_sent: Optional[Callable[[], None]] = None,
+        on_failed: Optional[Callable[[str], None]] = None,
+    ) -> bool:
+        """Send in the background. The caller follows progress through on_sent / on_failed."""
+        def fail(message: str) -> bool:
+            if on_failed:
+                on_failed(message)
+            else:
+                self.error.emit(message)
+            return False
+
         if self._account is None:
-            self.error.emit("You are not logged in.")
-            return
+            return fail("You are not logged in.")
         from malemail.models.outbound_mime_service import attachment_sizes
 
         check = validate_attachment(attachment_sizes(outgoing))
         if not check.ok:
-            self.error.emit(check.message)
-            return
+            return fail(check.message)
         account = self._account
 
         def done(_email: Email) -> None:
             self.email_sent.emit()
-            self.info.emit("Email sent")
+            if on_sent:
+                on_sent()
+            else:
+                self.info.emit("Email sent")
             if self._view in ("sent", "drafts"):
                 self.reload()
 
-        self.run_task(self._outbound.send, account, outgoing, on_success=done, busy_message="Sending email …")
+        def failed(exc: BaseException) -> None:
+            if isinstance(exc, AuthExpiredError):
+                self.session_expired.emit()
+            fail(friendly_message(exc))
+
+        self.run_task(self._outbound.send, account, outgoing, on_success=done, on_error=failed)
+        return True
 
     def save_draft(self, outgoing: OutgoingEmail) -> None:
         if self._account is None:

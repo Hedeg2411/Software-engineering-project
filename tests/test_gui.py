@@ -124,6 +124,139 @@ def test_signature_is_per_account(qtbot, window, storage, token_store):
     assert storage.get_setting("signature:two@example.com") == "Sig two"
 
 
+def test_signature_shows_not_saved_until_saved(qtbot, window, storage, token_store):
+    log_in(qtbot, window, storage, token_store)
+    window.navigate("settings")
+    view = window.settings_view
+    view.signature.setPlainText("Best")
+    view._save_signature()
+    assert view._sig_saved.text() == "Saved ✓"
+    view.signature.setPlainText("Best regards")
+    assert view._sig_saved.text() == "Not saved"
+    view.signature.setPlainText("Best")  # back to the saved text
+    assert view._sig_saved.text() == ""
+    view.signature.setPlainText("Kind regards")
+    view._save_signature()
+    assert view._sig_saved.text() == "Saved ✓"
+
+
+def _compose(window, subject):
+    window.compose_new()
+    window.composer.to_field.set_addresses(["a@example.com"])
+    window.composer.subject.setText(subject)
+
+
+def test_send_closes_composer_and_reports_in_activity_box(qtbot, window, storage, token_store, monkeypatch):
+    log_in(qtbot, window, storage, token_store)
+    window._mail._set_offline(False)
+    calls = []
+    monkeypatch.setattr(window._mail._outbound, "send", lambda account, outgoing: calls.append(outgoing) or object())
+    _compose(window, "Hello Bob")
+    window.composer._on_send()
+    # closed at once: a second click cannot send the mail again
+    assert window._content.currentWidget() is window.mail_view
+    assert window.composer.subject.text() == ""
+    item = window.activity.items[-1]
+    assert "Sending" in item.title.text()
+    qtbot.waitUntil(lambda: item.state == "done", timeout=5000)
+    assert item.title.text() == "Sent “Hello Bob”" and len(calls) == 1
+
+
+def test_failed_send_can_be_reopened(qtbot, window, storage, token_store, monkeypatch):
+    from malemail.models.errors import MaleMailError
+
+    log_in(qtbot, window, storage, token_store)
+    window._mail._set_offline(False)
+
+    def boom(account, outgoing):
+        raise MaleMailError("The mail server refused the email.")
+
+    monkeypatch.setattr(window._mail._outbound, "send", boom)
+    _compose(window, "Important")
+    window.composer._on_send()
+    item = window.activity.items[-1]
+    qtbot.waitUntil(lambda: item.state == "failed", timeout=5000)
+    assert "was not sent" in item.title.text() and "refused" in item.detail.text()
+    from PySide6.QtWidgets import QPushButton
+
+    retry = [b for b in item.findChildren(QPushButton) if b.text() == "Open and try again"]
+    assert retry
+    retry[0].click()  # the email goes back into the composer
+    assert window._content.currentWidget() is window.composer
+    assert window.composer.to_field.addresses() == ["a@example.com"]
+    assert window.composer.subject.text() == "Important"
+
+
+def test_calendar_invite_reports_when_sent(qtbot, window, storage, token_store):
+    from datetime import datetime
+
+    from malemail.models.entities import CalendarEvent
+
+    log_in(qtbot, window, storage, token_store)
+    window._calendar.set_accounts(storage.list_accounts(), window._mail.account)
+    window._calendar._service._send = lambda method, url, headers, params, body: {"id": "g9"}
+    event = CalendarEvent("Train", datetime(2026, 12, 9, 10), datetime(2026, 12, 9, 11))
+    window.calendar_view.add_event_requested.emit(event, ["guest@example.com"])
+    item = window.activity.items[-1]
+    assert "Sending invitation" in item.title.text()
+    qtbot.waitUntil(lambda: item.state == "done", timeout=5000)
+    assert "Invitation sent" in item.title.text()
+    assert "Google has sent it to guest@example.com" in item.detail.text()
+
+
+def test_calendar_shows_accounts_with_colours_and_filters(qtbot, window, storage, token_store):
+    from datetime import datetime
+
+    from malemail.models.entities import CalendarEvent
+
+    first = log_in(qtbot, window, storage, token_store)
+    second = storage.add_account("work@example.com", "microsoft", "Work")
+    token_store.save(second.email, "microsoft", "token")
+    window._auth._set_accounts(storage.list_accounts())
+    view = window.calendar_view
+    a = CalendarEvent("Mine", datetime(2026, 12, 9, 9), datetime(2026, 12, 9, 10), account_id=first.id, id=1)
+    b = CalendarEvent("Work", datetime(2026, 12, 9, 11), datetime(2026, 12, 9, 12), account_id=second.id, id=2)
+    view.set_events([a, b])
+
+    assert view.color_of(a) != view.color_of(b)  # automatic colour per account
+    assert set(view._chips) == {first.email, second.email}
+    assert [e.title for e in view.visible_events()] == ["Mine", "Work"]  # all calendars together
+
+    view._chips[second.email].setChecked(False)  # switch the work calendar off
+    assert [e.title for e in view.visible_events()] == ["Mine"]
+    assert storage.get_setting("calendar_hidden") == second.email  # remembered
+
+    view._show_all()
+    assert len(view.visible_events()) == 2
+
+
+def test_calendar_with_20_accounts_stays_narrow_and_colourful(qtbot):
+    from PySide6.QtCore import Qt
+
+    from malemail.models.entities import Account
+    from malemail.views.calendar_view import CalendarView
+
+    view = CalendarView()
+    qtbot.addWidget(view)
+    narrow = view.minimumSizeHint().width()
+    accounts = [Account(i, f"person{i}@example.com", "google") for i in range(1, 21)]
+    view.set_accounts(accounts, accounts[0])
+
+    assert view.minimumSizeHint().width() <= narrow + 50  # a dropdown instead of 20 buttons
+    assert view._dropdown is not None and view._dropdown.text() == "All calendars"
+    assert len({view.account_color(a.id) for a in accounts}) == 20  # every account its own colour
+
+    hidden = []
+    view.hidden_changed.connect(hidden.append)
+    view._calendar_list.item(2).setCheckState(Qt.CheckState.Unchecked)
+    assert view._dropdown.text() == "Calendars (19 of 20)"
+    assert hidden[-1] == ["person3@example.com"]
+    view._set_all(False)
+    assert view._dropdown.text() == "Calendars (0 of 20)"
+    view._set_all(True)
+    assert view._dropdown.text() == "All calendars"
+
+
 def test_refresh_button_shows_progress_and_result(qtbot, window, storage, token_store):
     log_in(qtbot, window, storage, token_store)
     qtbot.waitUntil(lambda: not window._mail._syncing, timeout=5000)

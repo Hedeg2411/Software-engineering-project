@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QStyle,
     QToolButton,
+    QVBoxLayout,
     QWidget,
     QWidgetItem,
 )
@@ -131,6 +132,142 @@ class Toast(QFrame):
 
     def mousePressEvent(self, _event) -> None:
         self.hide()
+
+
+class ActivityItem(QFrame):
+    """One row in the ActivityPanel: spinner while running, then a check or an error."""
+
+    SUCCESS_HIDE_MS = 8000
+
+    def __init__(self, panel: "ActivityPanel", title: str, detail: str = ""):
+        super().__init__(panel)
+        self.setObjectName("ActivityItem")
+        self._panel = panel
+        self.state = "running"
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 10, 8, 10)
+        row.setSpacing(10)
+        self._spinner = Spinner(20)
+        self._spinner.set_color(panel.accent)
+        self._icon = QLabel()
+        self._icon.setFixedSize(20, 20)
+        self._icon.hide()
+        row.addWidget(self._spinner, 0, Qt.AlignmentFlag.AlignTop)
+        row.addWidget(self._icon, 0, Qt.AlignmentFlag.AlignTop)
+        texts = QVBoxLayout()
+        texts.setSpacing(2)
+        self.title = QLabel(title)
+        self.title.setObjectName("ActivityTitle")
+        self.title.setWordWrap(True)
+        self.detail = QLabel(detail)
+        self.detail.setObjectName("Muted")
+        self.detail.setWordWrap(True)
+        self.detail.setVisible(bool(detail))
+        texts.addWidget(self.title)
+        texts.addWidget(self.detail)
+        self._actions = QHBoxLayout()
+        self._actions.setContentsMargins(0, 4, 0, 0)
+        self._actions.addStretch()
+        texts.addLayout(self._actions)
+        row.addLayout(texts, 1)
+        close = QPushButton("✕")
+        close.setObjectName("ActivityClose")
+        close.setToolTip("Dismiss")
+        close.setFixedSize(22, 22)
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.clicked.connect(self.dismiss)
+        row.addWidget(close, 0, Qt.AlignmentFlag.AlignTop)
+        self._spinner.start()
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.dismiss)
+
+    def _finish(self, state: str, icon_name: str, color: str, title: str, detail: str) -> None:
+        self.state = state
+        self.setProperty("state", state)
+        repolish(self)
+        self._spinner.stop()
+        self._icon.setPixmap(icons.pixmap(icon_name, color, 20))
+        self._icon.show()
+        self.title.setText(title)
+        self.detail.setText(detail)
+        self.detail.setVisible(bool(detail))
+        self._panel.relayout()
+
+    def succeed(self, title: str, detail: str = "") -> None:
+        self._finish("done", "check", self._panel.success, title, detail)
+        self._timer.start(self.SUCCESS_HIDE_MS)
+
+    def fail(self, title: str, detail: str = "", action_text: str = "", action=None) -> None:
+        self._finish("failed", "spam", self._panel.danger, title, detail)
+        if action_text and action is not None:
+            button = QPushButton(action_text)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda: (action(), self.dismiss()))
+            self._actions.addWidget(button)
+        self._panel.relayout()
+
+    def dismiss(self) -> None:
+        self._timer.stop()
+        self._panel.remove(self)
+
+
+class ActivityPanel(QFrame):
+    """Box in the bottom-right corner where the user can follow sending and invitations."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setObjectName("ActivityPanel")
+        self.accent, self.success, self.danger = "#2f80d8", "#3fb27f", "#e5534b"
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(8)
+        self.items: list[ActivityItem] = []
+        self.setFixedWidth(360)
+        self.hide()
+        parent.installEventFilter(self)
+
+    def apply_theme(self, p: Palette) -> None:
+        self.accent = p.accent
+        self.danger = getattr(p, "danger", self.danger)
+
+    def add(self, title: str, detail: str = "") -> ActivityItem:
+        item = ActivityItem(self, title, detail)
+        self.items.append(item)
+        self._layout.addWidget(item)
+        self.relayout()
+        return item
+
+    def remove(self, item: ActivityItem) -> None:
+        if item in self.items:
+            self.items.remove(item)
+            self._layout.removeWidget(item)
+            item.deleteLater()
+        self.relayout()
+
+    def relayout(self) -> None:
+        if not self.items:
+            self.hide()
+            return
+        # Word-wrapped labels need height-for-width, which adjustSize() ignores for a floating child.
+        width = self.width()
+        height = 0
+        for item in self.items:
+            item.layout().activate()
+            h = max(item.sizeHint().height(), item.layout().heightForWidth(width))
+            item.setFixedHeight(h)
+            height += h
+        height += self._layout.spacing() * (len(self.items) - 1)
+        self.setFixedHeight(max(height, 1))
+        parent = self.parentWidget()
+        self.move(parent.width() - width - 20, parent.height() - self.height() - 20)
+        self.show()
+        self.raise_()
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.Resize and self.isVisible():
+            self.relayout()
+        return False
 
 
 class FlowLayout(QLayout):
@@ -376,7 +513,8 @@ class IconSpinner(QObject):
     def _tick(self) -> None:
         from PySide6.QtGui import QIcon, QPixmap, QTransform
 
-        self._angle = (self._angle + 18) % 360
+        # The refresh icon's arrows point counter-clockwise, so it turns that way.
+        self._angle = (self._angle - 18) % 360
         base = icons.pixmap(self._name, self._color, self._size)
         canvas = QPixmap(base.size())
         canvas.setDevicePixelRatio(base.devicePixelRatio())
