@@ -42,15 +42,17 @@ top to bottom direction
 
 'view layer
 package "View Layer (PySide6 GUI)" {
-    component "**Login UI**\n---\n[FR-01, FR-04, OPT-01]" as LoginUI
-    component "**Settings UI**\n---\n[FR-09, OPT-01, OPT-03]" as SettingsUI
+    component "**Login UI**\n---\n[FR-01, FR-02]" as LoginUI
+    component "**Accounts UI**\n---\n[FR-04, OPT-01]" as AccountsUI
+    component "**Settings UI**\n---\n[FR-09, OPT-03]" as SettingsUI
     component "**Main, Folder & Search UI**\n---\n[FR-10, FR-11, FR-12]\n[FR-13, OPT-01]" as MainUI
     component "**Email Viewer**\n(QWebEngineView)\n---\n[FR-08, FR-14, OPT-02]" as ViewerUI
-    component "**Composer UI**\n---\n[FR-05, FR-07, FR-08]\n[FR-09, OPT-01, OPT-02]" as ComposerUI
-    component "**Calendar UI**\n---\n[OPT-02]" as CalendarUI
+    component "**Composer UI**\n---\n[FR-05, FR-07, FR-08]\n[FR-09, OPT-02]" as ComposerUI
+    component "**Calendar UI**\n---\n[OPT-01, OPT-02]" as CalendarUI
     
     ' Holder GUI-komponenter på en pæn række
-    LoginUI -[hidden]right-> SettingsUI
+    LoginUI -[hidden]right-> AccountsUI
+    AccountsUI -[hidden]right-> SettingsUI
     SettingsUI -[hidden]right-> MainUI
     MainUI -[hidden]right-> ViewerUI
     ViewerUI -[hidden]right-> ComposerUI
@@ -84,8 +86,8 @@ package "Model Layer (Python Core)" {
 
 'persistence and external services
 package "Local Persistence Layer" {
-    folder "**Local File & Token Store**\n(os / pathlib / credentials.json)\n---\n[FR-02, FR-03, FR-08, OPT-01, OPT-02]" as FileStore
-    database "**SQLite Database**\n(Emails, Flags, Signatures, Blacklist)\n---\n[FR-09..13, OPT-01..03]" as SQLiteDB
+    folder "**Local File & Token Store**\n(attachments, DPAPI-encrypted tokens)\n---\n[FR-03, FR-08, OPT-01]" as FileStore
+    database "**SQLite Database**\n(Accounts, Emails, Flags, Events,\nSettings, Blacklist, Offline queue)\n---\n[FR-09..13, NFR-07, OPT-01..03]" as SQLiteDB
 }
 
 package "External Services & Protocols" {
@@ -96,12 +98,13 @@ package "External Services & Protocols" {
 'dependencies
 ' View -> Controller Mappings
 LoginUI --> AuthCtrl
+AccountsUI --> AuthCtrl
 SettingsUI --> MailCtrl
 MainUI --> MailCtrl
 ViewerUI --> MailCtrl
+ViewerUI --> CalCtrl
 ComposerUI --> MailCtrl
 CalendarUI --> CalCtrl
-SettingsUI --> AuthCtrl
 
 ' Controller -> Model Mappings
 AuthCtrl --> AuthMgr 
@@ -109,6 +112,8 @@ MailCtrl --> InboundSvc
 MailCtrl --> OutboundSvc 
 MailCtrl --> DataCtrl
 CalCtrl --> CalendarSvc 
+CalCtrl --> OutboundSvc : .ics invite e-mail\n(fallback)
+AuthCtrl --> DataCtrl : active account
 
 ' Internt i Model Layer
 InboundSvc --> AuthMgr
