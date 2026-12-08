@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Build output (PyInstaller / Inno Setup)
+build/
+dist/
+installer/Output/
+
+# NFR-06: OAuth client secrets and tokens must never be committed
+config/
+credentials.json
+microsoft_client.json
+*.token
+tokens/
+
+# Local runtime data and generated test data
+data/
+tests/data/generated/
+*.sqlite3
+*.db
+*.log
