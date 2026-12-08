@@ -4,9 +4,11 @@
 ; 2. Build the installer:
 ;      ISCC installer\malemail.iss
 ;
-; The installer includes config\credentials.json and config\microsoft_client.json
-; so the tester has nothing to set up. Those are OAuth client secrets (NFR-06):
-; share the resulting setup file privately only, never publicly or in git.
+; When config\credentials.json and config\microsoft_client.json exist, the installer
+; includes them so the tester has nothing to set up. Those are OAuth client secrets
+; (NFR-06): share such a setup file privately only, never publicly or in git.
+; In CI the files do not exist, so the CI installer is built without them:
+;      ISCC /DDistDir=..\dist\MaleMail /DOutDir=Output installer\malemail.iss
 
 #define AppName "MaleMail"
 #define AppVersion "1.0.0"
@@ -36,8 +38,8 @@ PrivilegesRequired=lowest
 [Files]
 Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 ; Login files: the app looks for <exe folder>\config first.
-Source: "..\config\credentials.json"; DestDir: "{app}\config"; Flags: ignoreversion
-Source: "..\config\microsoft_client.json"; DestDir: "{app}\config"; Flags: ignoreversion
+Source: "..\config\credentials.json"; DestDir: "{app}\config"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\config\microsoft_client.json"; DestDir: "{app}\config"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\MaleMail.exe"

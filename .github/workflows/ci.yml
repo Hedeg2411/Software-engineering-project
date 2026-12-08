@@ -47,7 +47,7 @@ jobs:
       - name: Build installer
         run: |
           choco install innosetup --no-progress -y
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\malemail.iss
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DDistDir=..\dist\MaleMail /DOutDir=Output installer\malemail.iss
       - uses: actions/upload-artifact@v4
         with:
           name: MaleMail-installer
