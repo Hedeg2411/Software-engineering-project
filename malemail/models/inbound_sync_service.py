@@ -192,15 +192,23 @@ class InboundSyncService:
             )
         return ok
 
-    def move_to_trash(self, account: Account, email: Email) -> bool:
+    def _move(self, account: Account, email: Email, target_role: str) -> bool:
+        """Move an email to another standard folder, locally at once and on the server (or queued)."""
         folders = self._storage.get_folder_map(account.id)
-        trash = folders.get(TRASH, "")
-        payload = {"server_folder": email.server_folder, "uid": email.uid, "target_role": TRASH}
+        target = folders.get(target_role, "")
+        payload = {"server_folder": email.server_folder, "uid": email.uid, "target_role": target_role}
         ok = True
         if email.uid is not None:
             ok = self._with_server(account, "move", payload)
-        self._storage.move_email_local(email.id, TRASH, trash, payload.get("new_uid"))
+        self._storage.move_email_local(email.id, target_role, target, payload.get("new_uid"))
         return ok
+
+    def move_to_trash(self, account: Account, email: Email) -> bool:
+        return self._move(account, email, TRASH)
+
+    def restore_to_inbox(self, account: Account, email: Email) -> bool:
+        """Move an email from Trash back to the Inbox (undo of move_to_trash)."""
+        return self._move(account, email, INBOX)
 
     def delete_permanently(self, account: Account, email: Email) -> bool:
         payload = {"server_folder": email.server_folder, "uid": email.uid, "message_id": email.message_id}

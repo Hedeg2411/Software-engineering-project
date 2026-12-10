@@ -200,6 +200,7 @@ class MailView(QWidget):
     favorite_requested = Signal(object)
     read_toggle_requested = Signal(object)
     delete_requested = Signal(object)
+    restore_requested = Signal(object)
     draft_open_requested = Signal(object)
     refresh_requested = Signal()
 
@@ -252,6 +253,7 @@ class MailView(QWidget):
             ("forward", "forward", "Forward"),
             ("favorite", "star", "Favorite"),
             ("read", "mail", "Unread"),
+            ("restore", "inbox", "Move to Inbox"),
             ("delete", "trash", "Delete"),
         ):
             action = ToolbarAction(icon_name, text)
@@ -364,6 +366,7 @@ class MailView(QWidget):
             "forward": self.forward_requested,
             "favorite": self.favorite_requested,
             "read": self.read_toggle_requested,
+            "restore": self.restore_requested,
             "delete": self.delete_requested,
         }[key].emit(email)
 
@@ -384,9 +387,18 @@ class MailView(QWidget):
         email = self.viewer.current()
         drafts = self._view == "drafts"
         # Drafts only offer Edit (opens the composer) and Delete.
+        # "Move to Inbox" is only offered for an email that is in Trash.
+        in_trash = email is not None and email.folder == "trash"
         for key, action in self.actions.items():
-            action.setVisible(key in ("edit", "delete") if drafts else key != "edit")
+            if drafts:
+                visible = key in ("edit", "delete")
+            elif key == "restore":
+                visible = in_trash or (email is None and self._view == "trash")
+            else:
+                visible = key != "edit"
+            action.setVisible(visible)
             action.setEnabled(email is not None)
+        self.actions["restore"].setToolTip("Move the email back to the Inbox")
         flagged = bool(email and email.is_flagged)
         self.actions["favorite"].set_filled(flagged)
         self.actions["favorite"].setText("Unfavorite" if flagged else "Favorite")

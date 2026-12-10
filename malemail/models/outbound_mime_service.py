@@ -28,6 +28,9 @@ from malemail.models.mime_parser import html_to_text
 
 SmtpFactory = Callable[[str, int], smtplib.SMTP]
 
+NO_CONNECTION_MESSAGE = "No internet connection. The email was not sent."
+CONNECTION_LOST_MESSAGE = "The internet connection was lost while sending. The email was not sent."
+
 
 def attachment_sizes(outgoing: OutgoingEmail) -> list[int]:
     sizes = [Path(p).stat().st_size for p in outgoing.attachment_paths]
@@ -96,12 +99,16 @@ class OutboundMimeService:
         recipients = list(dict.fromkeys(outgoing.to + outgoing.cc + outgoing.bcc))
         if not recipients:
             raise MaleMailError("Add at least one recipient.")
-        token = self._auth.access_token(account)
+        try:
+            token = self._auth.access_token(account)
+        except NetworkError as exc:  # the login token could not be refreshed: no internet
+            raise NetworkError(NO_CONNECTION_MESSAGE, exc.detail or str(exc)) from exc
         servers = config.SERVERS[account.provider]
         try:
             smtp = self._smtp_factory(servers.smtp_host, servers.smtp_port)
         except (OSError, socket.timeout) as exc:
-            raise NetworkError("No connection to the mail server. The email was not sent.", str(exc)) from exc
+            raise NetworkError(NO_CONNECTION_MESSAGE, str(exc)) from exc
+        connection_lost = False
         try:
             smtp.ehlo()
             if not smtp.has_extn("starttls"):
@@ -115,13 +122,22 @@ class OutboundMimeService:
             if code != 235:
                 raise AuthExpiredError("The mail server rejected the login. Please log in again.", f"{code} {response!r}")
             smtp.send_message(msg, from_addr=account.email, to_addrs=recipients)
-        except (OSError, socket.timeout, smtplib.SMTPServerDisconnected) as exc:
-            raise NetworkError("The connection was lost. The email was not sent.", str(exc)) from exc
+        # SMTPException is a subclass of OSError, so the order of these handlers matters:
+        # a dropped connection is a network error, a refusal from the server is not.
+        except smtplib.SMTPServerDisconnected as exc:
+            connection_lost = True
+            raise NetworkError(CONNECTION_LOST_MESSAGE, str(exc)) from exc
         except smtplib.SMTPException as exc:
             raise MaleMailError("The mail server rejected the email.", str(exc)) from exc
+        except (OSError, socket.timeout) as exc:
+            connection_lost = True
+            raise NetworkError(CONNECTION_LOST_MESSAGE, str(exc)) from exc
         finally:
             try:
-                smtp.quit()
+                if connection_lost:
+                    smtp.close()  # do not wait for a reply to QUIT on a dead connection
+                else:
+                    smtp.quit()
             except Exception:
                 pass
 

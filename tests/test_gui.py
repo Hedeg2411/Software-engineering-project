@@ -320,3 +320,61 @@ def test_delete_draft_from_drafts_folder_and_composer(qtbot, window, storage, to
     window.composer.discard_requested.emit(window.composer.draft)  # trash icon in the composer
     qtbot.waitUntil(lambda: storage.list_emails(account.id, "drafts") == [], timeout=5000)
     assert window._content.currentWidget() is window.mail_view
+
+
+def test_email_in_trash_can_be_moved_back_to_inbox(qtbot, window, storage, token_store):
+    account = log_in(qtbot, window, storage, token_store)
+    storage.save_email(account.id, make_email(2, subject="Deleted by mistake", folder="trash", server_folder="Trash"))
+    assert not window.mail_view.actions["restore"].isVisibleTo(window)  # not offered outside Trash
+    window.navigate("trash")
+    model = window.mail_view._model
+    qtbot.waitUntil(
+        lambda: model.rowCount() == 1 and model.index(0).data(model.SummaryRole).subject == "Deleted by mistake",
+        timeout=5000,
+    )
+    window.mail_view._list.setCurrentIndex(model.index(0))
+    viewer = window.mail_view.viewer
+    qtbot.waitUntil(lambda: bool(viewer.current() is not None and viewer.current().folder == "trash"), timeout=5000)
+    restore = window.mail_view.actions["restore"]
+    assert restore.isVisibleTo(window) and restore.isEnabled()
+    restore.click()
+    qtbot.waitUntil(lambda: not storage.list_emails(account.id, "trash"), timeout=5000)
+    assert "Deleted by mistake" in [r.subject for r in storage.list_emails(account.id, "inbox")]
+    # The test server is offline, so the move is queued for the next sync.
+    ops = storage.list_pending_ops(account.id)
+    assert [(op, p["target_role"]) for _id, op, p in ops if op == "move"] == [("move", "inbox")]
+
+
+def test_send_while_offline_is_reported_in_activity_box(qtbot, window, storage, token_store):
+    log_in(qtbot, window, storage, token_store)
+    window._mail._set_offline(True)
+    _compose(window, "Offline mail")
+    window.composer._on_send()
+    item = window.activity.items[-1]
+    assert item.state == "failed"
+    assert "“Offline mail” was not sent" in item.title.text()
+    assert "No internet connection" in item.detail.text()
+    assert window._content.currentWidget() is window.composer  # nothing written is lost
+    assert window.composer.subject.text() == "Offline mail"
+
+
+def test_connection_lost_while_sending_is_reported_in_activity_box(qtbot, window, storage, token_store, monkeypatch):
+    from malemail.models.outbound_mime_service import CONNECTION_LOST_MESSAGE
+
+    log_in(qtbot, window, storage, token_store)
+    window._mail._set_offline(False)
+
+    def lost(account, outgoing):
+        raise NetworkError(CONNECTION_LOST_MESSAGE)
+
+    monkeypatch.setattr(window._mail._outbound, "send", lost)
+    _compose(window, "Big report")
+    window.composer._on_send()
+    item = window.activity.items[-1]
+    qtbot.waitUntil(lambda: item.state == "failed", timeout=5000)
+    assert "“Big report” was not sent" in item.title.text()
+    assert "connection was lost" in item.detail.text() and "back online" in item.detail.text()
+    assert window._mail.offline  # the app now knows it is offline and retries every 30 s
+    from PySide6.QtWidgets import QPushButton
+
+    assert [b for b in item.findChildren(QPushButton) if b.text() == "Open and try again"]

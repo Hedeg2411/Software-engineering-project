@@ -204,3 +204,86 @@ def test_microsoft_client_file_with_bom_and_errors(tmp_path):
     with pytest.raises(ConfigError) as info:
         MicrosoftProvider(tmp_path / "missing.json")._client_id()
     assert "missing" in info.value.user_message
+
+
+def _smtp_that_fails(error):
+    class FakeSMTP:
+        closed = []
+
+        def __init__(self, host, port):
+            pass
+
+        def ehlo(self):
+            pass
+
+        def starttls(self, context=None):
+            pass
+
+        def has_extn(self, name):
+            return True
+
+        def docmd(self, cmd, arg=""):
+            return 235, b"ok"
+
+        def send_message(self, msg, from_addr=None, to_addrs=None):
+            raise error
+
+        def quit(self):
+            FakeSMTP.closed.append("quit")
+
+        def close(self):
+            FakeSMTP.closed.append("close")
+
+    return FakeSMTP
+
+
+class _Auth:
+    def access_token(self, acc, purpose="mail"):
+        return "tok"
+
+
+def test_send_connection_lost_is_a_network_error(storage, account):
+    import smtplib
+
+    import pytest
+
+    from malemail.models.errors import NetworkError
+
+    for error in (smtplib.SMTPServerDisconnected("gone"), ConnectionResetError("reset"), TimeoutError("timed out")):
+        smtp = _smtp_that_fails(error)
+        service = OutboundMimeService(storage, _Auth(), smtp_factory=smtp)
+        with pytest.raises(NetworkError) as info:
+            service.send(account, OutgoingEmail(to=["a@example.com"], subject="Hi", body_text="x"))
+        assert "connection was lost" in info.value.user_message and "not sent" in info.value.user_message
+        assert smtp.closed == ["close"]  # no waiting for QUIT on a dead connection
+    assert storage.list_emails(account.id, "sent") == []
+
+
+def test_send_refused_by_server_is_not_a_network_error(storage, account):
+    import smtplib
+
+    import pytest
+
+    from malemail.models.errors import MaleMailError, NetworkError
+
+    smtp = _smtp_that_fails(smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"no such user")}))
+    service = OutboundMimeService(storage, _Auth(), smtp_factory=smtp)
+    with pytest.raises(MaleMailError) as info:
+        service.send(account, OutgoingEmail(to=["a@example.com"], subject="Hi", body_text="x"))
+    assert not isinstance(info.value, NetworkError)
+    assert "rejected" in info.value.user_message
+
+
+def test_send_without_internet_when_token_cannot_refresh(storage, account):
+    import pytest
+
+    from malemail.models.errors import NetworkError
+
+    class OfflineAuth:
+        def access_token(self, acc, purpose="mail"):
+            raise NetworkError("No connection to Google.")
+
+    service = OutboundMimeService(storage, OfflineAuth(), smtp_factory=_smtp_that_fails(None))
+    with pytest.raises(NetworkError) as info:
+        service.send(account, OutgoingEmail(to=["a@example.com"], subject="Hi", body_text="x"))
+    assert info.value.user_message == "No internet connection. The email was not sent."

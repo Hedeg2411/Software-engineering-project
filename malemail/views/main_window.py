@@ -152,6 +152,7 @@ class MainWindow(QMainWindow):
         self.mail_view.favorite_requested.connect(mail.toggle_favorite)
         self.mail_view.read_toggle_requested.connect(lambda e: mail.set_read(e, not e.is_read))
         self.mail_view.delete_requested.connect(self._confirm_delete)
+        self.mail_view.restore_requested.connect(self._mail.restore)
         self.mail_view.draft_open_requested.connect(self._open_draft)
         viewer = self.mail_view.viewer
         viewer.attachment_open.connect(self._open_attachment)
@@ -458,13 +459,18 @@ class MainWindow(QMainWindow):
 
     def _send(self, composer: ComposerView, outgoing: OutgoingEmail) -> None:
         """Close the composer at once (so the mail cannot be sent twice) and follow it in the activity box."""
+        recipients = ", ".join(outgoing.to + outgoing.cc + outgoing.bcc)
+        subject = outgoing.subject or "(no subject)"
         if self._mail.offline:
-            self.toast.show_message("You are offline. The email was kept in the composer – try again later.", "error")
+            # Already offline: do not try, keep the composer open and say so in the activity box.
+            item = self.activity.add(f"Sending “{subject}” …", f"To {recipients}")
+            item.fail(
+                f"“{subject}” was not sent",
+                "No internet connection. The email is still open in the composer – send it again when you are back online.",
+            )
             return
         state = composer.get_state()
         old_draft = composer.draft
-        recipients = ", ".join(outgoing.to + outgoing.cc + outgoing.bcc)
-        subject = outgoing.subject or "(no subject)"
         item = self.activity.add(f"Sending “{subject}” …", f"To {recipients}")
         self._unsent.append((item, outgoing))
 
@@ -475,6 +481,8 @@ class MainWindow(QMainWindow):
                 self._mail.delete(old_draft, permanent=True)  # the sent draft is no longer needed
 
         def failed(message: str) -> None:
+            if self._mail.offline:  # the connection was lost: tell the user how to get the email back
+                message += " Open it and send it again when you are back online. If you close MaleMail, it is saved in Drafts."
             item.fail(f"“{subject}” was not sent", message, "Open and try again", lambda: self._reopen(state, item))
 
         self._close_composer(composer)

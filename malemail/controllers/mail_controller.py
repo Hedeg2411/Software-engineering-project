@@ -281,6 +281,23 @@ class MailController(BaseController):
 
         self.run_task(fn, account, email, on_success=done)
 
+    def restore(self, email: Email) -> None:
+        """Move an email from Trash back to the Inbox."""
+        if self._account is None:
+            return
+        account = self._account
+        self.email_removed.emit(email.id)
+
+        def done(ok: bool) -> None:
+            if ok:
+                self.info.emit("Moved back to Inbox")
+            else:
+                self._set_offline(True)
+                self.info.emit("Moved back to Inbox. Offline: the change will be synchronised when the connection is back.")
+            self.reload()
+
+        self.run_task(self._inbound.restore_to_inbox, account, email, on_success=done)
+
     # ---------------------------------------------------------- attachments
     def save_attachment(self, attachment: Attachment, target: str) -> None:
         def copy() -> str:
@@ -325,6 +342,8 @@ class MailController(BaseController):
         def failed(exc: BaseException) -> None:
             if isinstance(exc, AuthExpiredError):
                 self.session_expired.emit()
+            elif isinstance(exc, NetworkError):
+                self._set_offline(True)  # retry the connection every 30 s, like a failed sync
             fail(friendly_message(exc))
 
         self.run_task(self._outbound.send, account, outgoing, on_success=done, on_error=failed)

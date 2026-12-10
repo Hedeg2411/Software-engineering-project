@@ -180,3 +180,32 @@ def test_offline_changes_are_queued_and_replayed(storage, account, service, serv
 def test_draft_is_appended_to_server(storage, account, service, server):
     assert service.save_draft_remote(account, raw_mail("Draft"))
     assert ("append", "[Gmail]/Drafts") in server.log
+
+
+def test_restore_from_trash_moves_back_to_inbox(storage, account, service, server):
+    uid = server.add("INBOX", raw_mail("Oops"))
+    service.sync(account)
+    email = storage.get_email(inbox(storage, account)[0].id)
+    assert service.move_to_trash(account, email)
+    trashed = storage.get_email(storage.list_emails(account.id, TRASH)[0].id)
+    assert service.restore_to_inbox(account, trashed)
+    assert uid not in server.mailboxes["INBOX"] and len(server.mailboxes["INBOX"]) == 1  # back with a new UID
+    assert server.mailboxes["[Gmail]/Trash"] == {}
+    assert [r.subject for r in inbox(storage, account)] == ["Oops"]
+    assert storage.list_emails(account.id, TRASH) == []
+    service.sync(account)  # a later sync keeps it in the Inbox, once
+    assert [r.subject for r in inbox(storage, account)] == ["Oops"]
+
+
+def test_restore_from_trash_offline_is_queued(storage, account, service, server):
+    server.add("[Gmail]/Trash", raw_mail("Old"))
+    service.sync(account)
+    trashed = storage.get_email(storage.list_emails(account.id, TRASH)[0].id)
+    server.online = False
+    assert service.restore_to_inbox(account, trashed) is False  # queued, not lost
+    assert [r.subject for r in inbox(storage, account)] == ["Old"]  # visible in the Inbox at once
+    server.online = True
+    service.sync(account)
+    assert server.mailboxes["[Gmail]/Trash"] == {} and len(server.mailboxes["INBOX"]) == 1
+    assert [r.subject for r in inbox(storage, account)] == ["Old"]
+    assert storage.list_pending_ops(account.id) == []
