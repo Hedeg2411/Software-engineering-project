@@ -6,34 +6,44 @@ skinparam sequenceMessageAlign center
 title Sequence Diagram: Calendar Integration & .ics Parsing
 
 actor "User" as user
-participant "Email Viewer UI\n(View Layer)" as view
-participant "UI Event Controller\n(Controller Layer)" as ctrl
-participant "Calendar & .ics Service\n(Model Layer)" as calService
+participant "Email Viewer /\nCalendar UI\n(View Layer)" as view
+participant "CalendarController\n(Controller Layer)" as ctrl
+participant "Calendar & .ics Service\n(Model Layer)" as cal
 database "SQLite Database\n(Persistence Layer)" as db
+participant "Google / MS\nCalendar API\n(External API)" as api
 
-user -> view : 1. Clicks "Add to Calendar" on .ics attachment
-activate view
-
-view -> ctrl : 2. handleIcsAttachment(filePath)
-activate ctrl
-
-ctrl -> calService : 3. parseAndAddEvent(filePath)
-activate calService
-
-calService -> calService : 4. Extract event details (Date, Time, Subject)
-
-calService -> db : 5. Insert event into Calendar tables
-activate db
-db --> calService : 6. Confirmation (Stored locally)
-deactivate db
-
-calService --> ctrl : 7. Event successfully added
-deactivate calService
-
-ctrl --> view : 8. Trigger Calendar UI update
-deactivate ctrl
-
-view --> user : 9. Display success notification & show event
-deactivate view
+alt Import .ics attachment or file
+    user -> view : 1a. Clicks "Add to calendar" / "Import .ics"
+    activate view
+    view -> ctrl : 2a. import_ics(filePath)
+    activate ctrl
+    ctrl -> cal : 3a. import_ics_file(filePath) [QThread]
+    activate cal
+    cal -> db : 4a. Parse .ics & insert into calendar_events
+    db --> cal : 5a. Stored locally
+    cal --> ctrl : 6a. Event(s) added
+    deactivate cal
+    ctrl --> view : 7a. Update Calendar UI
+    deactivate ctrl
+    view --> user : 8a. Show notification & event
+    deactivate view
+else Create or delete event (two-way sync)
+    user -> view : 1b. Creates / deletes event (+ optional invitees)
+    activate view
+    view -> ctrl : 2b. add_event() / delete_event()
+    activate ctrl
+    ctrl -> cal : 3b. add_remote_event() / delete_event() [QThread]
+    activate cal
+    cal -> api : 4b. POST / DELETE event (OAuth2)
+    api --> cal : 5b. Confirmed (provider sends invites)
+    cal -> db : 6b. Update calendar_events cache
+    db --> cal : 7b. Confirmation
+    cal --> ctrl : 8b. Synced
+    deactivate cal
+    ctrl --> view : 9b. Update Calendar UI & Activity Panel
+    deactivate ctrl
+    view --> user : 10b. Display confirmation
+    deactivate view
+end
 
 @enduml
